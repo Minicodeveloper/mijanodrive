@@ -168,6 +168,7 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
     final isCustom = soundUrl != null && soundUrl.isNotEmpty;
     final isPlaying = _currentlyPlayingSound == soundKey;
     final isUploading = _uploadingSoundKey == soundKey;
+    final plomoColor = Colors.grey[500]!;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -175,7 +176,9 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
         color: const Color(0xFF262626),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isPlaying ? iconColor.withOpacity(0.8) : Colors.grey[800]!,
+          color: isPlaying
+              ? iconColor.withValues(alpha: 0.8)
+              : (isEnabled ? Colors.grey[800]! : Colors.grey[850]!),
           width: isPlaying ? 1.5 : 1.0,
         ),
       ),
@@ -187,10 +190,16 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
               Container(
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: iconColor.withOpacity(0.15),
+                  color: isEnabled
+                      ? iconColor.withValues(alpha: 0.15)
+                      : const Color(0xFF333333),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, color: iconColor, size: 20),
+                child: Icon(
+                  icon,
+                  color: isEnabled ? iconColor : plomoColor,
+                  size: 20,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -199,8 +208,8 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: isEnabled ? Colors.white : Colors.white60,
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
                       ),
@@ -214,8 +223,14 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
               ),
               Switch(
                 value: isEnabled,
-                activeColor: iconColor,
+                activeThumbColor: iconColor,
+                inactiveThumbColor: Colors.grey[400],
+                inactiveTrackColor: Colors.grey[800],
                 onChanged: (val) async {
+                  if (!val && isPlaying) {
+                    await SoundService.instance.stopPreview(type: soundKey);
+                    if (mounted) setState(() => _currentlyPlayingSound = null);
+                  }
                   await SoundService.instance.toggleSound(type: soundKey, enabled: val);
                 },
               ),
@@ -232,14 +247,20 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
               children: [
                 Icon(
                   isCustom ? Icons.cloud_done : Icons.folder,
-                  color: isCustom ? Colors.greenAccent : Colors.grey,
+                  color: isEnabled
+                      ? (isCustom ? Colors.greenAccent : Colors.grey)
+                      : Colors.grey[600],
                   size: 16,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     soundName,
-                    style: const TextStyle(color: Colors.white70, fontSize: 12, fontFamily: 'monospace'),
+                    style: TextStyle(
+                      color: isEnabled ? Colors.white70 : Colors.grey[500],
+                      fontSize: 12,
+                      fontFamily: 'monospace',
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -247,13 +268,19 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: isCustom ? Colors.blue.withOpacity(0.2) : Colors.grey.withOpacity(0.2),
+                    color: isEnabled
+                        ? (isCustom
+                            ? Colors.blue.withValues(alpha: 0.2)
+                            : Colors.grey.withValues(alpha: 0.2))
+                        : Colors.white.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
                     isCustom ? 'Personalizado' : 'Por defecto',
                     style: TextStyle(
-                      color: isCustom ? Colors.blueAccent : Colors.grey,
+                      color: isEnabled
+                          ? (isCustom ? Colors.blueAccent : Colors.grey)
+                          : Colors.grey[500],
                       fontSize: 10,
                     ),
                   ),
@@ -262,86 +289,103 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          // Control de Volumen interactivo e independiente
-          StatefulBuilder(
-            builder: (context, setLocalState) {
-              double localVol = volume.clamp(0.0, 1.0);
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.black26,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.white12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              localVol <= 0.01
-                                  ? Icons.volume_off
-                                  : localVol < 0.5
-                                      ? Icons.volume_down
-                                      : Icons.volume_up,
-                              color: iconColor,
-                              size: 16,
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Volumen:',
-                              style: TextStyle(color: Colors.white70, fontSize: 12),
-                            ),
-                          ],
-                        ),
-                        Text(
-                          '${(localVol * 100).round()}%',
-                          style: TextStyle(
-                            color: iconColor,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
+          // Control de Volumen interactivo e independiente (bloqueado si está desactivado)
+          IgnorePointer(
+            ignoring: !isEnabled,
+            child: StatefulBuilder(
+              builder: (context, setLocalState) {
+                double localVol = volume.clamp(0.0, 1.0);
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black26,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: isEnabled
+                          ? Colors.white12
+                          : Colors.white.withValues(alpha: 0.04),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                localVol <= 0.01
+                                    ? Icons.volume_off
+                                    : localVol < 0.5
+                                        ? Icons.volume_down
+                                        : Icons.volume_up,
+                                color: isEnabled ? iconColor : Colors.grey[600],
+                                size: 16,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                isEnabled ? 'Volumen:' : 'Volumen (bloqueado):',
+                                style: TextStyle(
+                                  color: isEnabled ? Colors.white70 : Colors.grey[600],
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
+                          Text(
+                            '${(localVol * 100).round()}%',
+                            style: TextStyle(
+                              color: isEnabled ? iconColor : Colors.grey[600],
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 4,
+                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                          activeTrackColor: isEnabled ? iconColor : Colors.grey[700],
+                          inactiveTrackColor: isEnabled ? Colors.white24 : Colors.grey[850],
+                          thumbColor: isEnabled ? iconColor : Colors.grey[600],
+                          overlayColor: (isEnabled ? iconColor : Colors.grey).withValues(alpha: 0.2),
+                          disabledActiveTrackColor: Colors.grey[700],
+                          disabledInactiveTrackColor: Colors.grey[850],
+                          disabledThumbColor: Colors.grey[600],
                         ),
-                      ],
-                    ),
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 4,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                        activeTrackColor: iconColor,
-                        inactiveTrackColor: Colors.white24,
-                        thumbColor: iconColor,
-                        overlayColor: iconColor.withOpacity(0.2),
+                        child: Slider(
+                          value: localVol,
+                          min: 0.0,
+                          max: 1.0,
+                          divisions: 100,
+                          label: '${(localVol * 100).round()}%',
+                          onChanged: isEnabled
+                              ? (newVal) {
+                                  setLocalState(() => localVol = newVal);
+                                  SoundService.instance.setRealtimeVolume(
+                                    type: soundKey,
+                                    volume: newVal,
+                                  );
+                                }
+                              : null,
+                          onChangeEnd: isEnabled
+                              ? (finalVal) async {
+                                  await SoundService.instance.setVolume(
+                                    type: soundKey,
+                                    volume: finalVal,
+                                  );
+                                }
+                              : null,
+                        ),
                       ),
-                      child: Slider(
-                        value: localVol,
-                        min: 0.0,
-                        max: 1.0,
-                        divisions: 100,
-                        label: '${(localVol * 100).round()}%',
-                        onChanged: (newVal) {
-                          setLocalState(() => localVol = newVal);
-                          SoundService.instance.setRealtimeVolume(
-                            type: soundKey,
-                            volume: newVal,
-                          );
-                        },
-                        onChangeEnd: (finalVal) async {
-                          await SoundService.instance.setVolume(
-                            type: soundKey,
-                            volume: finalVal,
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
           const SizedBox(height: 14),
           Wrap(
@@ -349,32 +393,59 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
             runSpacing: 8,
             children: [
               ElevatedButton.icon(
-                onPressed: () async {
-                  if (isPlaying) {
-                    await SoundService.instance.stopPreview(type: soundKey);
-                    if (mounted) setState(() => _currentlyPlayingSound = null);
-                  } else {
-                    if (mounted) setState(() => _currentlyPlayingSound = soundKey);
-                    await SoundService.instance.playPreview(type: soundKey, customUrl: soundUrl);
-                  }
-                },
+                onPressed: !isEnabled
+                    ? null
+                    : () async {
+                        if (isPlaying) {
+                          await SoundService.instance.stopPreview(type: soundKey);
+                          if (mounted) setState(() => _currentlyPlayingSound = null);
+                        } else {
+                          if (mounted) setState(() => _currentlyPlayingSound = soundKey);
+                          await SoundService.instance.playPreview(type: soundKey, customUrl: soundUrl);
+                        }
+                      },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: isPlaying ? Colors.redAccent : iconColor,
-                  foregroundColor: Colors.black87,
+                  backgroundColor: isEnabled
+                      ? (isPlaying ? Colors.redAccent : iconColor)
+                      : const Color(0xFF383838),
+                  disabledBackgroundColor: const Color(0xFF383838),
+                  foregroundColor: isEnabled
+                      ? (soundKey == 'app' ? Colors.black87 : Colors.white)
+                      : Colors.grey[500],
+                  disabledForegroundColor: Colors.grey[500],
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                 ),
-                icon: Icon(isPlaying ? Icons.stop : Icons.play_arrow, size: 16),
+                icon: Icon(
+                  isPlaying ? Icons.stop : Icons.play_arrow,
+                  size: 16,
+                  color: isEnabled
+                      ? (isPlaying
+                          ? Colors.white
+                          : (soundKey == 'app' ? Colors.black87 : Colors.white))
+                      : Colors.grey[500],
+                ),
                 label: Text(
                   isPlaying ? 'Detener' : 'Probar sonido',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: isEnabled
+                        ? (isPlaying
+                            ? Colors.white
+                            : (soundKey == 'app' ? Colors.black87 : Colors.white))
+                        : Colors.grey[500],
+                  ),
                 ),
               ),
               OutlinedButton.icon(
                 onPressed: isUploading ? null : () => _pickAndUploadSound(soundKey),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: const BorderSide(color: Colors.grey),
+                  foregroundColor: isEnabled ? Colors.white : Colors.grey[500],
+                  disabledForegroundColor: Colors.grey[600],
+                  side: BorderSide(
+                    color: isEnabled ? Colors.grey : Colors.grey[800]!,
+                  ),
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
                 ),
@@ -384,13 +455,20 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
                         height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : const Icon(Icons.upload_file, size: 16),
+                    : Icon(
+                        Icons.upload_file,
+                        size: 16,
+                        color: isEnabled ? Colors.white : Colors.grey[500],
+                      ),
                 label: Text(
                   isUploading ? 'Subiendo...' : 'Cambiar MP3',
-                  style: const TextStyle(fontSize: 12),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isEnabled ? Colors.white : Colors.grey[500],
+                  ),
                 ),
               ),
-              if (isCustom)
+              if (isCustom && isEnabled)
                 TextButton.icon(
                   onPressed: () async {
                     await SoundService.instance.resetToDefault(soundKey);
@@ -490,7 +568,7 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
                       isEnabled: appSoundEnabled,
                       volume: appSoundVolume,
                       icon: Icons.directions_car_filled,
-                      iconColor: Colors.amberAccent,
+                      iconColor: const Color(0xFFF9D408),
                     );
                     final sound2 = _buildSingleSoundCard(
                       title: 'Melodía de Notificaciones Push',

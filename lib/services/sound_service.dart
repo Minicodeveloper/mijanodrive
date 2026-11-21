@@ -124,6 +124,17 @@ class SoundService {
           _appEntrySoundEnabled = data['appEntrySoundEnabled'] ?? true;
           _notificationSoundEnabled = data['notificationSoundEnabled'] ?? true;
 
+          // Si el sonido está desactivado en Firestore, detener de inmediato cualquier reproducción activa
+          // Esto garantiza que si se apaga desde otro celular, deje de sonar al instante.
+          if (!_appEntrySoundEnabled) {
+            stopAppEntrySound();
+            _appPreviewPlayer?.stop();
+          }
+          if (!_notificationSoundEnabled) {
+            stopNotificationSound();
+            _notificationPreviewPlayer?.stop();
+          }
+
           final rawAppVol = data['appEntryVolume'];
           if (rawAppVol is num) {
             _appEntryVolume = rawAppVol.toDouble().clamp(0.0, 1.0);
@@ -375,12 +386,20 @@ class SoundService {
     try {
       if (type == 'app') {
         _appEntrySoundEnabled = enabled;
+        if (!enabled) {
+          await stopAppEntrySound();
+          await stopPreview(type: 'app');
+        }
         await _firestore.collection('app_settings').doc('sounds').set({
           'appEntrySoundEnabled': enabled,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       } else {
         _notificationSoundEnabled = enabled;
+        if (!enabled) {
+          await stopNotificationSound();
+          await stopPreview(type: 'notification');
+        }
         await _firestore.collection('app_settings').doc('sounds').set({
           'notificationSoundEnabled': enabled,
           'updatedAt': FieldValue.serverTimestamp(),
