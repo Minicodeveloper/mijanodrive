@@ -2609,74 +2609,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Apartado exclusivo de reservas posicionado al inicio para mantenerlo siempre visible
-                        InkWell(
-                          onTap: () => setState(() => _selectedIndex = 1),
-                          borderRadius: BorderRadius.circular(14),
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 11,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1E1E1E),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: const Color(0xFFF9D408),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(7),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF9D408),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(
-                                    Icons.event_available,
-                                    color: Colors.black,
-                                    size: 18,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Reservas de viajes',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Programa o revisa tus viajes anticipados aquí',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const Icon(
-                                  Icons.arrow_forward_ios,
-                                  color: Color(0xFFF9D408),
-                                  size: 15,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 14),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: Text(
@@ -2692,6 +2627,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                             Row(
                               mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
                                 InkWell(
                                   onTap: () {
@@ -2704,10 +2640,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                   borderRadius: BorderRadius.circular(10),
                                   child: AnimatedContainer(
                                     duration: const Duration(milliseconds: 180),
+                                    height: 36,
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 11,
-                                      vertical: 6,
+                                      horizontal: 12,
                                     ),
+                                    alignment: Alignment.center,
                                     decoration: BoxDecoration(
                                       color: _isCarMode
                                           ? const Color(0xFFF9D408)
@@ -2720,6 +2657,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.center,
                                       children: [
                                         Icon(
                                           _isCarMode
@@ -2747,36 +2685,45 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 if (!_isCarMode) ...[
                                   const SizedBox(width: 8),
-                                  TextButton.icon(
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.black87,
-                                      backgroundColor: const Color(
-                                        0xFFF9D408,
-                                      ).withValues(alpha: 0.25),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                    ),
-                                    onPressed: () {
+                                  InkWell(
+                                    onTap: () {
                                       final target = _originFocus.hasFocus
                                           ? 'origin'
                                           : 'destination';
                                       _startPickingOnMap(target);
                                     },
-                                    icon: const Icon(
-                                      Icons.map_outlined,
-                                      size: 16,
-                                      color: Colors.black87,
-                                    ),
-                                    label: const Text(
-                                      'Elegir en mapa',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      height: 36,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: const Color(
+                                          0xFFF9D408,
+                                        ).withValues(alpha: 0.25),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.map_outlined,
+                                            size: 16,
+                                            color: Colors.black87,
+                                          ),
+                                          SizedBox(width: 5),
+                                          Text(
+                                            'Elegir en mapa',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.black87,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
