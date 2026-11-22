@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
+import '../services/realtime_tracking_service.dart';
 import '../theme.dart';
 
 class EmergencyService {
@@ -155,19 +156,22 @@ class EmergencyService {
     }
   }
 
-  /// Abre WhatsApp con el contacto de emergencia para compartir el viaje y ubicación
+  /// Abre WhatsApp con el contacto de emergencia para compartir el viaje y ubicación en tiempo real
   Future<void> shareTripOnWhatsApp({
     required BuildContext context,
     required String reporterRole, // 'passenger' | 'driver'
+    required String tripId,
     required double latitude,
     required double longitude,
     required String destinationAddress,
     required double fare,
     String? originAddress,
     String? driverName,
+    String? driverPhone,
     String? driverPlate,
     String? driverVehicleModel,
     String? passengerName,
+    String? passengerPhone,
   }) async {
     final user = AuthService.instance.currentUser;
     final uid = user?.uid ?? '';
@@ -182,13 +186,32 @@ class EmergencyService {
       phone = enteredPhone;
     }
 
+    // 1. Iniciar transmisión activa en Firebase Realtime Database
+    await RealtimeTrackingService.instance.startTracking(
+      tripId: tripId,
+      initialLatitude: latitude,
+      initialLongitude: longitude,
+      originAddress: originAddress ?? 'Ubicación actual',
+      destinationAddress: destinationAddress,
+      fare: fare,
+      passengerName: passengerName ?? (reporterRole == 'passenger' ? user?.name : null),
+      passengerPhone: passengerPhone ?? (reporterRole == 'passenger' ? user?.phone : null),
+      driverName: driverName ?? (reporterRole == 'driver' ? user?.name : null),
+      driverPhone: driverPhone ?? (reporterRole == 'driver' ? user?.phone : null),
+      driverPlate: driverPlate,
+      driverVehicleModel: driverVehicleModel,
+    );
+
+    final trackingWebUrl = RealtimeTrackingService.instance.getTrackingUrl(tripId);
     final mapsUrl = 'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude';
     final isPassenger = reporterRole == 'passenger';
 
     final buffer = StringBuffer();
-    buffer.writeln('📍 *VIAJE EN CURSO - MIJANO DRIVE* 📍\n');
+    buffer.writeln('📍 *SEGUIMIENTO EN TIEMPO REAL - MIJANO DRIVE* 📍\n');
     buffer.writeln('Hola, te comparto mi viaje en curso:');
-    buffer.writeln('🗺️ *Mi ubicación actual en vivo:*');
+    buffer.writeln('🛰️ *Sigue mi ubicación en vivo aquí:*');
+    buffer.writeln(trackingWebUrl);
+    buffer.writeln('\n🗺️ *Ubicación GPS actual:*');
     buffer.writeln(mapsUrl);
     buffer.writeln('\n📋 *Datos del viaje:*');
     if (originAddress != null && originAddress.isNotEmpty) {
@@ -208,7 +231,7 @@ class EmergencyService {
       }
     }
 
-    buffer.writeln('\n_(También te compartiré mi ubicación en tiempo real por aquí 📎)_');
+    buffer.writeln('\n_(Al finalizar el viaje, el enlace se cerrará automáticamente e indicará "Viaje terminado")_');
 
     await sendViaWhatsApp(phone, buffer.toString());
   }

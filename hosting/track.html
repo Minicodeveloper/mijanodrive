@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Mijano Drive · Seguimiento en tiempo real</title>
+  
+  <!-- Leaflet Map CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #121212;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* Barra Superior */
+    .header-bar {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      z-index: 1000;
+      background: rgba(18, 18, 18, 0.92);
+      backdrop-filter: blur(12px);
+      padding: 12px 16px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.3);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-logo {
+      width: 32px;
+      height: 32px;
+      background: #F9D408;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      color: #000;
+      font-size: 18px;
+    }
+
+    .brand-text h1 {
+      font-size: 15px;
+      font-weight: 800;
+      color: #FFF;
+      line-height: 1.1;
+    }
+
+    .brand-text span {
+      font-size: 11px;
+      color: #AAA;
+    }
+
+    /* Badge En Vivo / Finalizado */
+    .live-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(37, 211, 102, 0.15);
+      border: 1px solid #25D366;
+      padding: 5px 12px;
+      border-radius: 20px;
+      color: #25D366;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      background: #25D366;
+      border-radius: 50%;
+      animation: pulse 1.5s infinite;
+    }
+
+    .finished-badge {
+      background: rgba(120, 120, 120, 0.2) !important;
+      border-color: #888 !important;
+      color: #DDD !important;
+    }
+
+    .finished-badge .live-dot {
+      background: #888 !important;
+      animation: none !important;
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 211, 102, 0.7); }
+      70% { transform: scale(1.15); box-shadow: 0 0 0 6px rgba(37, 211, 102, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(37, 211, 102, 0); }
+    }
+
+    /* Banner de Viaje Terminado */
+    .finished-banner {
+      display: none;
+      position: absolute;
+      top: 80px;
+      left: 16px;
+      right: 16px;
+      z-index: 1000;
+      background: #1E1E1E;
+      border-left: 5px solid #F9D408;
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      color: #FFF;
+      animation: slideDown 0.4s ease-out;
+    }
+
+    @keyframes slideDown {
+      from { transform: translateY(-20px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    .finished-banner h2 {
+      font-size: 15px;
+      font-weight: 800;
+      color: #F9D408;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .finished-banner p {
+      font-size: 12px;
+      color: #CCC;
+      line-height: 1.4;
+    }
+
+    /* Tarjeta Inferior de Detalles */
+    .trip-card {
+      position: absolute;
+      bottom: 20px;
+      left: 16px;
+      right: 16px;
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(16px);
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.25);
+    }
+
+    .driver-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #EFEFEF;
+    }
+
+    .driver-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .driver-avatar {
+      width: 44px;
+      height: 44px;
+      background: #F9D408;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+    }
+
+    .driver-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: #111;
+    }
+
+    .vehicle-plate {
+      background: #111;
+      color: #F9D408;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 3px 8px;
+      border-radius: 6px;
+      display: inline-block;
+      margin-top: 3px;
+    }
+
+    .vehicle-model {
+      font-size: 12px;
+      color: #666;
+      margin-left: 6px;
+    }
+
+    .route-row {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .route-point {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13px;
+      color: #333;
+    }
+
+    .route-icon {
+      font-size: 14px;
+      margin-top: 2px;
+    }
+
+    .fare-tag {
+      font-weight: 800;
+      color: #111;
+      font-size: 14px;
+    }
+
+    .last-update {
+      margin-top: 10px;
+      font-size: 11px;
+      color: #888;
+      text-align: right;
+    }
+
+    /* Estado de carga */
+    .loading-overlay {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: #121212;
+      z-index: 2000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #FFF;
+      gap: 16px;
+    }
+
+    .spinner {
+      width: 42px;
+      height: 42px;
+      border: 4px solid rgba(249, 212, 8, 0.2);
+      border-top-color: #F9D408;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Loading Screen -->
+  <div id="loading" class="loading-overlay">
+    <div class="spinner"></div>
+    <div style="font-size: 15px; font-weight: 700;">Conectando con el viaje en tiempo real...</div>
+    <div style="font-size: 12px; color: #888;">Mijano Drive · Satélite GPS</div>
+  </div>
+
+  <!-- Header Bar -->
+  <div class="header-bar">
+    <div class="brand">
+      <div class="brand-logo">M</div>
+      <div class="brand-text">
+        <h1>Mijano Drive</h1>
+        <span>Seguimiento GPS Seguro</span>
+      </div>
+    </div>
+    <div id="statusBadge" class="live-badge">
+      <div class="live-dot"></div>
+      <span id="statusText">EN VIVO</span>
+    </div>
+  </div>
+
+  <!-- Banner Viaje Terminado -->
+  <div id="finishedBanner" class="finished-banner">
+    <h2>🏁 Viaje terminado</h2>
+    <p>El vehículo y pasajero han llegado a su destino final. La transmisión de ubicación en vivo ha concluido.</p>
+  </div>
+
+  <!-- Mapa -->
+  <div id="map"></div>
+
+  <!-- Tarjeta de Información -->
+  <div class="trip-card">
+    <div class="driver-row">
+      <div class="driver-info">
+        <div class="driver-avatar">🛺</div>
+        <div>
+          <div id="driverName" class="driver-name">Conductor asignado</div>
+          <span id="driverPlate" class="vehicle-plate">ABC-123</span>
+          <span id="vehicleModel" class="vehicle-model">Vehículo</span>
+        </div>
+      </div>
+      <div id="fareAmount" class="fare-tag">S/. 0.00</div>
+    </div>
+
+    <div class="route-row">
+      <div class="route-point">
+        <span class="route-icon">🟢</span>
+        <span id="originAddress" style="color: #666;">Origen del viaje</span>
+      </div>
+      <div class="route-point">
+        <span class="route-icon">📍</span>
+        <span id="destinationAddress" style="font-weight: 700;">Destino del viaje</span>
+      </div>
+    </div>
+
+    <div id="lastUpdate" class="last-update">Conectando...</div>
+    <a id="mapsBtn" target="_blank" rel="noopener" style="display:none; margin-top:10px; text-align:center; background:#111; color:#F9D408; font-weight:700; font-size:13px; padding:10px; border-radius:12px; text-decoration:none;">Abrir en Google Maps</a>
+  </div>
+
+  <script>
+    // 1. Obtener ID del viaje desde la URL (?id=... o ?tripId=...)
+    const urlParams = new URLSearchParams(window.location.search);
+    const tripId = urlParams.get('id') || urlParams.get('tripId');
+
+    const RTDB_URL = 'https://mijanodrive-peru-default-rtdb.firebaseio.com';
+
+    let map = null;
+    let vehicleMarker = null;
+    let hasCentered = false;
+
+    // Icono personalizado para el vehículo
+    const mototaxiIcon = L.divIcon({
+      className: 'custom-vehicle-marker',
+      html: `
+        <div style="
+          width: 38px; height: 38px; 
+          background: #F9D408; 
+          border: 3px solid #000; 
+          border-radius: 50%; 
+          display: flex; align-items: center; justify-content: center; 
+          box-shadow: 0 4px 14px rgba(0,0,0,0.4); 
+          font-size: 20px;">
+          🛺
+        </div>`,
+      iconSize: [38, 38],
+      iconAnchor: [19, 19]
+    });
+
+    function initMap(lat, lng) {
+      map = L.map('map', { zoomControl: false }).setView([lat, lng], 16);
+      
+      // Capa de mapas OpenStreetMap
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap | Mijano Drive'
+      }).addTo(map);
+
+      vehicleMarker = L.marker([lat, lng], { icon: mototaxiIcon }).addTo(map);
+      hasCentered = true;
+    }
+
+    function updateVehiclePosition(lat, lng) {
+      if (!map) {
+        initMap(lat, lng);
+        return;
+      }
+      
+      if (vehicleMarker) {
+        vehicleMarker.setLatLng([lat, lng]);
+      } else {
+        vehicleMarker = L.marker([lat, lng], { icon: mototaxiIcon }).addTo(map);
+      }
+
+      map.panTo([lat, lng], { animate: true, duration: 1.0 });
+    }
+
+    function renderTripData(data) {
+      if (!data) return;
+
+      document.getElementById('loading').style.display = 'none';
+
+      // Coordenadas
+      const lat = data.latitude;
+      const lng = data.longitude;
+
+      if (lat && lng) {
+        updateVehiclePosition(lat, lng);
+      }
+
+      // Conductor y Vehículo
+      if (data.driverName) document.getElementById('driverName').innerText = data.driverName;
+      if (data.driverPlate) document.getElementById('driverPlate').innerText = data.driverPlate;
+      if (data.driverVehicleModel) document.getElementById('vehicleModel').innerText = data.driverVehicleModel;
+
+      // Ruta y Tarifa
+      if (data.originAddress) document.getElementById('originAddress').innerText = data.originAddress;
+      if (data.destinationAddress) document.getElementById('destinationAddress').innerText = data.destinationAddress;
+      if (data.fare != null) document.getElementById('fareAmount').innerText = 'S/. ' + Number(data.fare).toFixed(2);
+
+      // Estado del viaje (¿Terminado / cancelado?)
+      const isCompleted = data.status === 'completed' || data.status === 'cancelled' || data.isSharing === false;
+      const mapsBtn = document.getElementById('mapsBtn');
+      if (lat && lng && mapsBtn) {
+        mapsBtn.href = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+        mapsBtn.style.display = 'block';
+      }
+
+      if (isCompleted) {
+        const label = data.statusText || 'Viaje terminado';
+        const badge = document.getElementById('statusBadge');
+        badge.className = 'live-badge finished-badge';
+        document.getElementById('statusText').innerText = label.toUpperCase();
+        const banner = document.getElementById('finishedBanner');
+        if (data.status === 'cancelled') {
+          banner.querySelector('h2').innerText = '⛔ ' + label;
+          banner.querySelector('p').innerText = 'El viaje fue cancelado. La transmisión de ubicación en vivo ha concluido.';
+        }
+        banner.style.display = 'block';
+        document.getElementById('lastUpdate').innerText = 'La ubicación ya no se comparte.';
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      } else {
+        const ago = data.updatedAt ? Math.round((Date.now() - data.updatedAt) / 1000) : 0;
+        const timeStr = data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString() : 'Ahora';
+        document.getElementById('lastUpdate').innerText = ago > 60
+          ? `⚠️ Sin señal GPS reciente (última: ${timeStr})`
+          : 'Última señal GPS: ' + timeStr;
+      }
+    }
+
+    async function pollTripData() {
+      if (!tripId) {
+        document.getElementById('loading').innerHTML = `
+          <div style="font-size: 24px;">⚠️</div>
+          <div style="font-weight: 700; font-size: 16px;">Enlace de seguimiento no válido</div>
+          <div style="font-size: 12px; color: #888;">No se proporcionó un ID de viaje.</div>
+        `;
+        return;
+      }
+
+      try {
+        const response = await fetch(`${RTDB_URL}/live_trips/${tripId}.json`);
+        if (response.ok) {
+          const data = await response.json();
+          if (data) {
+            renderTripData(data);
+          } else {
+            document.getElementById('loading').innerHTML = `
+              <div style="font-size: 24px;">⏳</div>
+              <div style="font-weight: 700; font-size: 16px;">Esperando señal del viaje...</div>
+              <div style="font-size: 12px; color: #888;">El viaje aún no ha iniciado transmisión o ya concluyó.</div>
+            `;
+          }
+        }
+      } catch (e) {
+        console.error('Error fetching trip data:', e);
+      }
+    }
+
+    // Inicializar y consultar cada 2.5 segundos (se detiene al terminar el viaje)
+    let pollTimer = null;
+    pollTripData();
+    pollTimer = setInterval(pollTripData, 2500);
+  </script>
+</body>
+</html>

@@ -15,6 +15,7 @@ import '../../utils/marker_icons.dart';
 import '../driver/driver_trip_chat_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/emergency_service.dart';
+import '../../services/realtime_tracking_service.dart';
 
 class ActiveTripScreen extends StatefulWidget {
   final String tripId;
@@ -468,6 +469,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
 
     try {
       await FirestoreService.instance.cancelTrip(widget.tripId, cancelledBy: 'passenger', reason: selectedReason.isEmpty ? null : selectedReason);
+      RealtimeTrackingService.instance.stopTracking(widget.tripId, statusText: 'Viaje cancelado');
       if (mounted) {
         Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
       }
@@ -662,6 +664,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             trip.status == TripStatus.completed &&
             !_hasNavigatedToRating) {
           _hasNavigatedToRating = true;
+          RealtimeTrackingService.instance.stopTracking(widget.tripId, statusText: 'Viaje terminado');
           
           String resolvedName = 'tu conductor';
           if (trip.driverName != null && trip.driverName!.isNotEmpty) {
@@ -700,6 +703,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             !_hasShownCancelDialog &&
             !_hasCancelledNavigation) {
           _hasShownCancelDialog = true;
+          RealtimeTrackingService.instance.stopTracking(widget.tripId, statusText: 'Viaje cancelado');
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             final nav = Navigator.of(context);
@@ -843,6 +847,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                               await EmergencyService.instance.shareTripOnWhatsApp(
                                 context: context,
                                 reporterRole: 'passenger',
+                                tripId: widget.tripId,
                                 latitude: pos.latitude,
                                 longitude: pos.longitude,
                                 destinationAddress: destinationText,
@@ -852,6 +857,14 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                                 driverPlate: trip?.driverPlate ?? _driver?.plate,
                                 driverVehicleModel: trip?.driverVehicleModel ?? _driver?.vehicleModel,
                               );
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('¡Ubicación en vivo activa! Tu familiar puede seguir tu viaje en tiempo real.'),
+                                    backgroundColor: Color(0xFF25D366),
+                                  ),
+                                );
+                              }
                             },
                             icon: Container(
                               padding: const EdgeInsets.all(6),

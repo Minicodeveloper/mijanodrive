@@ -1,0 +1,12 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "live_trips": {
+      "$tripId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    }
+  }
+}

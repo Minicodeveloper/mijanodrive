@@ -20,6 +20,7 @@ import '../../utils/marker_icons.dart';
 import 'driver_trip_chat_screen.dart';
 import 'driver_rating_screen.dart';
 import '../../services/emergency_service.dart';
+import '../../services/realtime_tracking_service.dart';
 
 class DriverActiveMapScreen extends StatefulWidget {
   final Trip trip;
@@ -291,6 +292,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
 
     try {
       await FirestoreService.instance.cancelTrip(widget.trip.id, cancelledBy: 'driver', reason: selectedReason.isEmpty ? null : selectedReason);
+      RealtimeTrackingService.instance.stopTracking(widget.trip.id, statusText: 'Viaje cancelado');
       await FirestoreService.instance.setDriverAvailability(_driverId, true);
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -388,6 +390,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
       });
       if (nextStatus == TripStatus.completed && mounted && !_hasNavigatedToRating) {
         _hasNavigatedToRating = true;
+        RealtimeTrackingService.instance.stopTracking(trip.id, statusText: 'Viaje terminado');
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
             builder: (_) => DriverRatingPassengerScreen(
@@ -646,6 +649,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
         final trip = snapshot.data ?? widget.trip;
         
         if (trip.status == TripStatus.cancelled) {
+          RealtimeTrackingService.instance.stopTracking(trip.id, statusText: 'Viaje cancelado');
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               showDialog(
@@ -671,6 +675,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
 
         if (trip.status == TripStatus.completed && !_hasNavigatedToRating) {
           _hasNavigatedToRating = true;
+          RealtimeTrackingService.instance.stopTracking(trip.id, statusText: 'Viaje terminado');
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
               Navigator.of(context).pushReplacement(
@@ -802,6 +807,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
                                   await EmergencyService.instance.shareTripOnWhatsApp(
                                     context: context,
                                     reporterRole: 'driver',
+                                    tripId: trip.id,
                                     latitude: pos.latitude,
                                     longitude: pos.longitude,
                                     destinationAddress: trip.destinationAddress ?? 'Destino',
