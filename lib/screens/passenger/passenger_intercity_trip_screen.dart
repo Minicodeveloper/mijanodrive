@@ -14,6 +14,7 @@ import '../../utils/marker_icons.dart';
 import '../../widgets/mijano_icon.dart';
 import '../driver/driver_trip_chat_screen.dart';
 import 'passenger_available_cars_screen.dart';
+import '../../services/emergency_service.dart';
 
 class PassengerIntercityTripScreen extends StatefulWidget {
   final String tripId;
@@ -684,42 +685,36 @@ class _PassengerIntercityTripScreenState
   }
 
   Future<void> _sendSos() async {
-    if (_isSosSent) return;
     try {
       final pos =
           _passengerPosition ?? await LocationService.instance.current();
       final user = AuthService.instance.currentUser;
+      final fareVal = (widget.tripData['fareAmount'] as num?)?.toDouble() ??
+          (widget.tripData['fare'] as num?)?.toDouble() ??
+          (widget.tripData['totalPrice'] as num?)?.toDouble() ??
+          0.0;
+      if (!mounted) return;
 
-      await FirestoreService.instance.createSosAlert(
-        driverId: widget.tripData['driverId'] ?? 'Auto',
+      await EmergencyService.instance.handleSosTrigger(
+        context: context,
+        reporterRole: 'passenger',
+        tripId: widget.tripId,
         latitude: pos.latitude,
         longitude: pos.longitude,
-        city: user?.city ?? 'Tarapoto',
-        name: user?.name,
-        phone: user?.phone,
-        plate: widget.tripData['driverVehiclePlate'],
-        emergencyPhone: user?.emergencyPhone,
-        reportedBy: 'passenger',
-      );
-
-      if (!mounted) return;
-      setState(() => _isSosSent = true);
-
-      showDialog(
-        context: context,
-        builder: (_) => AlertDialog(
-          icon: const Icon(Icons.emergency, color: MijanoTheme.signal, size: 38),
-          title: const Text('Alerta S.O.S. enviada'),
-          content: const Text(
-            'Tu alerta y ubicación fueron enviadas a soporte y al centro de control.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Entendido'),
-            ),
-          ],
-        ),
+        originAddress: (widget.tripData['originAddress'] ?? 'Tarapoto').toString(),
+        destinationAddress: (widget.tripData['destinationAddress'] ?? 'Destino').toString(),
+        fare: fareVal,
+        driverId: widget.tripData['driverId']?.toString(),
+        driverName: widget.tripData['driverName']?.toString(),
+        driverPhone: widget.tripData['driverPhone']?.toString(),
+        driverPlate: widget.tripData['driverVehiclePlate']?.toString(),
+        driverVehicleModel: widget.tripData['driverVehicleModel']?.toString(),
+        passengerName: user?.name,
+        passengerPhone: user?.phone,
+        city: user?.city,
+        onSosDispatched: () {
+          if (mounted) setState(() => _isSosSent = true);
+        },
       );
     } catch (_) {}
   }

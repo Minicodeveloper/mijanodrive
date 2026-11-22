@@ -19,6 +19,7 @@ import '../../config/app_config.dart';
 import '../../utils/marker_icons.dart';
 import 'driver_trip_chat_screen.dart';
 import 'driver_rating_screen.dart';
+import '../../services/emergency_service.dart';
 
 class DriverActiveMapScreen extends StatefulWidget {
   final Trip trip;
@@ -205,18 +206,35 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
   }
 
   Future<void> _sendSos() async {
-    if (_sendingSos || _sosSent) return;
+    if (_sendingSos) return;
     setState(() => _sendingSos = true);
     try {
       final position =
           _driverPosition ?? await LocationService.instance.current();
-      await FirestoreService.instance.createSosAlert(
-        driverId: _driverId,
+      final user = AuthService.instance.currentUser;
+      if (!mounted) return;
+
+      await EmergencyService.instance.handleSosTrigger(
+        context: context,
+        reporterRole: 'driver',
+        tripId: widget.trip.id,
         latitude: position.latitude,
         longitude: position.longitude,
-        city: AuthService.instance.currentUser?.city ?? 'Tarapoto',
+        originAddress: widget.trip.originAddress ?? 'Ubicación actual',
+        destinationAddress: widget.trip.destinationAddress ?? 'Destino',
+        fare: widget.trip.fareAmount,
+        driverId: _driverId,
+        driverName: _driverName,
+        driverPhone: user?.phone,
+        driverPlate: user?.vehiclePlate ?? widget.trip.driverPlate,
+        driverVehicleModel: user?.vehicleModel ?? widget.trip.driverVehicleModel,
+        passengerName: _passenger?.name ?? widget.trip.passengerName,
+        passengerPhone: _passenger?.phone ?? widget.trip.passengerPhone,
+        city: user?.city,
+        onSosDispatched: () {
+          if (mounted) setState(() => _sosSent = true);
+        },
       );
-      if (mounted) setState(() => _sosSent = true);
     } catch (_) {
       _showMessage('No se pudo enviar la alerta S.O.S.');
     } finally {
@@ -776,6 +794,32 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
                                   style: const TextStyle(color: Colors.black54),
                                 ),
                               ),
+                              // Botón para compartir ubicación en tiempo real en WhatsApp con contacto de emergencia
+                              IconButton(
+                                onPressed: () async {
+                                  final pos = _driverPosition ?? await LocationService.instance.current();
+                                  if (!context.mounted) return;
+                                  await EmergencyService.instance.shareTripOnWhatsApp(
+                                    context: context,
+                                    reporterRole: 'driver',
+                                    latitude: pos.latitude,
+                                    longitude: pos.longitude,
+                                    destinationAddress: trip.destinationAddress ?? 'Destino',
+                                    originAddress: trip.originAddress,
+                                    fare: trip.fareAmount,
+                                    passengerName: _passenger?.name ?? trip.passengerName,
+                                  );
+                                },
+                                icon: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF25D366),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.share_location, color: Colors.white, size: 18),
+                                ),
+                                tooltip: 'Compartir ubicación en tiempo real por WhatsApp',
+                              ),
                               if (canNavigate)
                                 IconButton(
                                   onPressed: () => _openGoogleMapsNavigation(
@@ -830,9 +874,7 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: ElevatedButton.icon(
-                                  onPressed: _sendingSos || _sosSent
-                                      ? null
-                                      : _sendSos,
+                                  onPressed: _sendingSos ? null : _sendSos,
                                   icon: Icon(
                                     _sosSent ? Icons.check : Icons.emergency,
                                   ),

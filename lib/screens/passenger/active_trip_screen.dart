@@ -14,6 +14,7 @@ import '../../theme.dart';
 import '../../utils/marker_icons.dart';
 import '../driver/driver_trip_chat_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../services/emergency_service.dart';
 
 class ActiveTripScreen extends StatefulWidget {
   final String tripId;
@@ -362,29 +363,57 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     });
   }
 
-  Future<void> _triggerSos() async {
+  Future<void> _triggerSos([Trip? trip]) async {
     setState(() => _isSendingSos = true);
     try {
       final pos = await LocationService.instance.current();
       final user = AuthService.instance.currentUser;
+      final fareVal = trip?.fareAmount ??
+          (widget.tripData['fareAmount'] as num?)?.toDouble() ??
+          (widget.tripData['fare'] as num?)?.toDouble() ??
+          0.0;
 
-      await FirestoreService.instance.createSosAlert(
-        driverId: _driver?.uid ?? 'Sin asignar',
+      if (!mounted) return;
+
+      await EmergencyService.instance.handleSosTrigger(
+        context: context,
+        reporterRole: 'passenger',
+        tripId: widget.tripId,
         latitude: pos.latitude,
         longitude: pos.longitude,
-        city: user?.city ?? 'Tarapoto',
-        name: user?.name,
-        phone: user?.phone,
-        plate: _driver?.plate,
-        emergencyPhone: user?.emergencyPhone,
-        reportedBy: 'passenger',
+        originAddress: trip?.originAddress ??
+            widget.tripData['originAddress']?.toString() ??
+            'Mi ubicación actual',
+        destinationAddress: trip?.destinationAddress ??
+            widget.tripData['destinationAddress']?.toString() ??
+            'Destino',
+        fare: fareVal,
+        driverId: trip?.driverId ??
+            _driver?.uid ??
+            widget.tripData['driverId']?.toString(),
+        driverName: trip?.driverName ??
+            _driver?.name ??
+            widget.tripData['driverName']?.toString(),
+        driverPhone: _driver?.phone ??
+            widget.tripData['driverPhone']?.toString(),
+        driverPlate: trip?.driverPlate ??
+            _driver?.plate ??
+            widget.tripData['driverPlate']?.toString(),
+        driverVehicleModel: trip?.driverVehicleModel ??
+            _driver?.vehicleModel ??
+            widget.tripData['driverVehicleModel']?.toString(),
+        passengerName: user?.name,
+        passengerPhone: user?.phone,
+        city: user?.city,
+        onSosDispatched: () {
+          if (mounted) {
+            setState(() {
+              _isSendingSos = false;
+              _isSosTriggered = true;
+            });
+          }
+        },
       );
-      if (mounted) {
-        setState(() {
-          _isSendingSos = false;
-          _isSosTriggered = true;
-        });
-      }
     } catch (e) {
       if (mounted) {
         setState(() => _isSendingSos = false);
@@ -392,6 +421,8 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
           context,
         ).showSnackBar(SnackBar(content: Text('Error al enviar SOS: $e')));
       }
+    } finally {
+      if (mounted) setState(() => _isSendingSos = false);
     }
   }
 
@@ -804,6 +835,34 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                               ),
                             ),
                           ),
+                          // Botón para compartir ubicación en tiempo real en WhatsApp con contacto de emergencia
+                          IconButton(
+                            onPressed: () async {
+                              final pos = await LocationService.instance.current();
+                              if (!context.mounted) return;
+                              await EmergencyService.instance.shareTripOnWhatsApp(
+                                context: context,
+                                reporterRole: 'passenger',
+                                latitude: pos.latitude,
+                                longitude: pos.longitude,
+                                destinationAddress: destinationText,
+                                originAddress: trip?.originAddress ?? widget.tripData['originAddress']?.toString(),
+                                fare: displayFare,
+                                driverName: trip?.driverName ?? _driver?.name,
+                                driverPlate: trip?.driverPlate ?? _driver?.plate,
+                                driverVehicleModel: trip?.driverVehicleModel ?? _driver?.vehicleModel,
+                              );
+                            },
+                            icon: Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF25D366),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.share_location, color: Colors.white, size: 18),
+                            ),
+                            tooltip: 'Compartir ubicación en tiempo real por WhatsApp',
+                          ),
                           // Botón para abrir Google Maps en modo navegación guiada (1ra persona)
                           IconButton(
                             onPressed: () => _openGoogleMapsNavigation(destLat, destLng),
@@ -1012,9 +1071,9 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: ElevatedButton.icon(
-                              onPressed: _isSosTriggered || _isSendingSos
+                              onPressed: _isSendingSos
                                   ? null
-                                  : _triggerSos,
+                                  : () => _triggerSos(trip),
                               icon: const Icon(Icons.warning),
                               label: const Text('SOS'),
                               style: ElevatedButton.styleFrom(

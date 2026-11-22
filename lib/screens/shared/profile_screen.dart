@@ -219,13 +219,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         title: const Text('Ciudad'),
                         subtitle: Text(user.city ?? 'Tarapoto'),
                       ),
-                      if (user.role == UserRole.passenger) ...[
+                      if (user.role == UserRole.passenger || user.role == UserRole.driver) ...[
                         const Divider(),
                         ListTile(
                           leading: Container(
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: Colors.red.withOpacity(0.12),
+                              color: Colors.red.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: const Icon(Icons.contact_phone, color: Colors.redAccent, size: 20),
