@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/firestore_service.dart';
+import '../../services/rating_service.dart';
 
 class RatingScreen extends StatefulWidget {
   final String driverName;
@@ -66,6 +67,12 @@ class _RatingScreenState extends State<RatingScreen> {
         'rating': _rating,
         'feedback': _feedbackController.text.trim(),
       });
+      await RatingService.instance.submitRating(
+        tripId: widget.tripId,
+        raterRole: 'passenger',
+        stars: _rating,
+        comment: _feedbackController.text.trim(),
+      );
 
       if (mounted) {
         Navigator.of(context).pushNamedAndRemoveUntil(

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/firestore_service.dart';
+import '../../services/rating_service.dart';
 
 class DriverRatingPassengerScreen extends StatefulWidget {
   final String passengerName;
@@ -77,27 +77,13 @@ class _DriverRatingPassengerScreenState
         'passengerFeedback': feedback,
       });
 
-      // 2. Si se tiene el ID del pasajero, actualizar su historial de calificaciones en 'users'
-      if (widget.passengerId.isNotEmpty) {
-        try {
-          final userRef = FirebaseFirestore.instance
-              .collection('users')
-              .doc(widget.passengerId);
-          final userDoc = await userRef.get();
-          if (userDoc.exists) {
-            final data = userDoc.data() ?? {};
-            final currentAvg = (data['rating'] as num?)?.toDouble() ?? 5.0;
-            final count = (data['ratingCount'] as num?)?.toInt() ?? 1;
-            final newAvg = ((currentAvg * count) + _rating) / (count + 1);
-
-            await userRef.update({
-              'rating': double.parse(newAvg.toStringAsFixed(1)),
-              'ratingCount': count + 1,
-              'lastRatedAt': FieldValue.serverTimestamp(),
-            });
-          }
-        } catch (_) {}
-      }
+      // 2. Registrar la calificación para el promedio del pasajero
+      await RatingService.instance.submitRating(
+        tripId: widget.tripId,
+        raterRole: 'driver',
+        stars: _rating,
+        comment: feedback,
+      );
 
       if (mounted) {
         Navigator.of(context).pushNamedAndRemoveUntil(

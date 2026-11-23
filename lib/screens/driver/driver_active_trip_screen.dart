@@ -21,6 +21,7 @@ import 'driver_trip_chat_screen.dart';
 import 'driver_rating_screen.dart';
 import '../../services/emergency_service.dart';
 import '../../services/realtime_tracking_service.dart';
+import '../../services/rating_service.dart';
 
 class DriverActiveMapScreen extends StatefulWidget {
   final Trip trip;
@@ -786,6 +787,8 @@ class _DriverActiveMapScreenState extends State<DriverActiveMapScreen> {
                               fontWeight: FontWeight.w800,
                             ),
                           ),
+                          const SizedBox(height: 3),
+                          UserRatingStars(userId: trip.passengerId),
                           const SizedBox(height: 4),
                           Row(
                             children: [

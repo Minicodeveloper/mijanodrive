@@ -61,6 +61,24 @@ service cloud.firestore {
     // =====================================================================
 
     // 1. USUARIOS (USERS)
+    // Calificaciones mutuas conductor ⇄ pasajero: una por viaje, de 1 a 5 estrellas.
+    function isTripCounterpart(tripId, targetId) {
+      let trip = get(/databases/$(database)/documents/trips/$(tripId)).data;
+      return (trip.get('passengerId', '') == request.auth.uid && trip.get('driverId', '') == targetId)
+          || (trip.get('driverId', '') == request.auth.uid && trip.get('passengerId', '') == targetId);
+    }
+
+    match /user_ratings/{userId}/received/{tripId} {
+      allow read: if isAuth();
+      allow create: if isAuth()
+        && request.resource.data.stars is number
+        && request.resource.data.stars >= 1
+        && request.resource.data.stars <= 5
+        && request.resource.data.raterId == request.auth.uid
+        && isTripCounterpart(tripId, userId);
+      allow update, delete: if isSuperAdmin();
+    }
+
     match /users/{userId} {
       allow read: if true;
 

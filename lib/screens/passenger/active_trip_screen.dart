@@ -16,6 +16,7 @@ import '../driver/driver_trip_chat_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/emergency_service.dart';
 import '../../services/realtime_tracking_service.dart';
+import '../../services/rating_service.dart';
 
 class ActiveTripScreen extends StatefulWidget {
   final String tripId;
@@ -954,6 +955,10 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                                     fontSize: 16,
                                     fontWeight: FontWeight.bold,
                                   ),
+                                ),
+                                const SizedBox(height: 3),
+                                UserRatingStars(
+                                  userId: trip?.driverId ?? _driver?.uid ?? widget.tripData['driverId']?.toString(),
                                 ),
                                 const SizedBox(height: 5),
                                 Row(
