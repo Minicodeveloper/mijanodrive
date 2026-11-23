@@ -697,6 +697,12 @@ class FirestoreService {
       .snapshots()
       .map((q) => q.docs.map((d) => Trip.fromFirestore(d)).toList());
 
+  /// Todos los viajes registrados para auditoría, estadísticas y comentarios.
+  Stream<List<Trip>> allTrips() => _db
+      .collection('trips')
+      .snapshots()
+      .map((q) => q.docs.map((d) => Trip.fromFirestore(d)).toList());
+
   Stream<List<Driver>>? _allDriversStream;
 
   Driver? _mergeDriverData(Map<String, dynamic> uData, Map<String, dynamic> dData, String uid) {

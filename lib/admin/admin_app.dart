@@ -19,6 +19,7 @@ import 'utils/driver_docs.dart';
 import '../widgets/mijano_icon.dart';
 import '../admin/modules/drivers_module.dart';
 import 'modules/notifications_module.dart';
+import 'modules/comments_module.dart';
 
 enum AdminRole { superAdmin, operator, support, control }
 
@@ -143,9 +144,9 @@ class _AdminShellState extends State<AdminShell> {
       case AdminRole.operator:
         return view != 'Permisos';
       case AdminRole.support:
-        return view == 'Soporte' || view == 'Alertas S.O.S.';
+        return view == 'Soporte' || view == 'Alertas S.O.S.' || view == 'Comentarios';
       case AdminRole.control:
-        return view == 'Panel' || view == 'Pasajeros' || view == 'Conductores' || view == 'Publicidad' || view == 'Planes';
+        return view == 'Panel' || view == 'Pasajeros' || view == 'Conductores' || view == 'Comentarios' || view == 'Publicidad' || view == 'Planes';
     }
   }
 
@@ -255,7 +256,7 @@ class _AdminShellState extends State<AdminShell> {
   }
 
   Widget _sidebar(AdminRole role, {bool closeDrawer = false}) {
-    final showGeneral = canAccess(role, 'Panel') || canAccess(role, 'Pasajeros') || canAccess(role, 'Conductores') || canAccess(role, 'Tarifas') || canAccess(role, 'Publicidad');
+    final showGeneral = canAccess(role, 'Panel') || canAccess(role, 'Pasajeros') || canAccess(role, 'Conductores') || canAccess(role, 'Comentarios') || canAccess(role, 'Tarifas') || canAccess(role, 'Publicidad');
     final showSecurity = canAccess(role, 'Soporte') || canAccess(role, 'Alertas S.O.S.') || canAccess(role, 'Permisos');
     
     String roleName = 'Operador';
@@ -313,6 +314,8 @@ class _AdminShellState extends State<AdminShell> {
                           _buildNavItem(Icons.people, 'Pasajeros', closeDrawer: closeDrawer),
                         if (canAccess(role, 'Conductores'))
                           _buildNavItem(Icons.two_wheeler, 'Conductores', closeDrawer: closeDrawer),
+                        if (canAccess(role, 'Comentarios'))
+                          _buildNavItem(Icons.rate_review_rounded, 'Comentarios', closeDrawer: closeDrawer),
                         if (canAccess(role, 'Tarifas'))
                           _buildNavItem(Icons.attach_money, 'Tarifas', closeDrawer: closeDrawer),
                         if (canAccess(role, 'Publicidad'))
@@ -431,6 +434,8 @@ class _AdminShellState extends State<AdminShell> {
           onUpdateStatus: _actualizarEstadoDocumento,
           canSeeMoney: canSeeMoney,
         );
+      case 'Comentarios':
+        return const CommentsModule();
       case 'Tarifas':
         return const TariffsModule();
       case 'Publicidad':
