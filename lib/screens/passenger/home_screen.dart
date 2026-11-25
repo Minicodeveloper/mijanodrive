@@ -1,8 +1,12 @@
 import 'dart:convert';
+
 import 'package:uuid/uuid.dart';
+
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -17,7 +21,9 @@ import 'passenger_reserved_trips_screen.dart';
 import 'active_trip_screen.dart';
 import 'passenger_intercity_trip_screen.dart';
 import '../../services/notification_service.dart';
+
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../config/app_config.dart';
 import '../../models/tariff_model.dart';
 import '../../widgets/frequent_places_sheet.dart';
@@ -42,6 +48,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final TextEditingController _originController = TextEditingController();
   final TextEditingController _destinationController = TextEditingController();
+  final GlobalKey _originFieldKey = GlobalKey();
+  final GlobalKey _destinationFieldKey = GlobalKey();
 
   final FocusNode _originFocus = FocusNode();
   final FocusNode _destinationFocus = FocusNode();
@@ -54,6 +62,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   LatLng? _originLatLng;
   LatLng? _destinationLatLng;
+  LatLng? _autocompleteBiasPosition;
+  Future<LatLng?>? _autocompletePositionRequest;
+  bool _autocompleteLocationChecked = false;
   String? _mapPickTarget; // 'origin' o 'destination'
   LatLng _mapCameraTarget = _tarapoto;
   String _mapPickedAddress = '';
@@ -117,12 +128,18 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _isSearchingOrigin = _originFocus.hasFocus;
       });
+      if (_originFocus.hasFocus) {
+        _keepSearchFieldVisible(_originFieldKey);
+      }
     });
 
     _destinationFocus.addListener(() {
       setState(() {
         _isSearchingDestination = _destinationFocus.hasFocus;
       });
+      if (_destinationFocus.hasFocus) {
+        _keepSearchFieldVisible(_destinationFieldKey);
+      }
     });
 
     _checkActiveTrip();
@@ -155,7 +172,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _scheduledTripsTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       final user = AuthService.instance.currentUser;
       if (user != null) {
-        FirestoreService.instance.checkAndActivateScheduledTrips(passengerId: user.uid);
+        FirestoreService.instance.checkAndActivateScheduledTrips(
+          passengerId: user.uid,
+        );
       }
     });
   }
@@ -178,6 +197,20 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  Future<void> _keepSearchFieldVisible(GlobalKey fieldKey) async {
+    // Deja que el teclado termine de abrirse antes de desplazar el panel.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    final fieldContext = fieldKey.currentContext;
+    if (fieldContext == null) return;
+    await Scrollable.ensureVisible(
+      fieldContext,
+      alignment: 0.15,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
   @override
   void reassemble() {
     super.reassemble();
@@ -191,15 +224,18 @@ class _HomeScreenState extends State<HomeScreen> {
           .collection('ads')
           .get();
 
-      debugPrint('[ADS] Documentos encontrados en coleccion ads: ${querySnapshot.docs.length}');
+      debugPrint(
+        '[ADS] Documentos encontrados en coleccion ads: ${querySnapshot.docs.length}',
+      );
       if (querySnapshot.docs.isEmpty || !mounted) return;
 
       for (var doc in querySnapshot.docs) {
         final adId = doc.id;
         final adData = doc.data();
         if (adData['isActive'] == false) continue;
-        final String adType =
-            (adData['type'] ?? 'banner').toString().toLowerCase();
+        final String adType = (adData['type'] ?? 'banner')
+            .toString()
+            .toLowerCase();
         if (adType != 'popup') continue;
 
         final String audience =
@@ -364,7 +400,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (user == null) return;
 
     try {
-      await FirestoreService.instance.checkAndActivateScheduledTrips(passengerId: user.uid);
+      await FirestoreService.instance.checkAndActivateScheduledTrips(
+        passengerId: user.uid,
+      );
 
       final querySnapshot = await FirebaseFirestore.instance
           .collection('trips')
@@ -419,7 +457,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
         // Si es un auto pendiente antiguo (más de 12h), cancelarlo para no bloquear
         final createdAtMs = (data['createdAtMs'] as num?)?.toInt() ?? 0;
-        final isStale = createdAtMs > 0 &&
+        final isStale =
+            createdAtMs > 0 &&
             (DateTime.now().millisecondsSinceEpoch - createdAtMs) >
                 12 * 60 * 60 * 1000;
         if (isAuto && data['status'] == 'pending' && isStale) {
@@ -479,14 +518,17 @@ class _HomeScreenState extends State<HomeScreen> {
     final category = (data['category'] ?? '').toString().toLowerCase();
     final service = (data['serviceType'] ?? '').toString();
     // Los viajes urbanos de mototaxi nunca son autos interprovinciales
-    if (vehicle.contains('moto') || category == 'moto' || data['isIntercityCar'] == false) {
+    if (vehicle.contains('moto') ||
+        category == 'moto' ||
+        data['isIntercityCar'] == false) {
       return false;
     }
-    if (service == 'Viaje' || service == 'Programar viaje' || service == 'Viaje a Agencia') {
+    if (service == 'Viaje' ||
+        service == 'Programar viaje' ||
+        service == 'Viaje a Agencia') {
       return false;
     }
-    final isIntercity =
-        data['isIntercityCar'] == true || data['carId'] != null;
+    final isIntercity = data['isIntercityCar'] == true || data['carId'] != null;
     return isIntercity ||
         service == 'Auto Interprovincial' ||
         vehicle == 'auto' ||
@@ -575,12 +617,15 @@ class _HomeScreenState extends State<HomeScreen> {
       });
 
       try {
+        final biasPosition = await _getAutocompleteBiasPosition();
+        if (!mounted) return;
         final url = Uri.parse(
           'https://maps.googleapis.com/maps/api/place/autocomplete/json'
           '?input=${Uri.encodeComponent(cleanQuery)}'
           '&key=$_apiKey'
           '&language=es'
           '&components=country:pe'
+          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
           '&sessiontoken=$_originSessionToken',
         );
 
@@ -627,12 +672,15 @@ class _HomeScreenState extends State<HomeScreen> {
       });
 
       try {
+        final biasPosition = await _getAutocompleteBiasPosition();
+        if (!mounted) return;
         final url = Uri.parse(
           'https://maps.googleapis.com/maps/api/place/autocomplete/json'
           '?input=${Uri.encodeComponent(cleanQuery)}'
           '&key=$_apiKey'
           '&language=es'
           '&components=country:pe'
+          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
           '&sessiontoken=$_destinationSessionToken',
         );
 
@@ -658,6 +706,36 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     });
+  }
+
+  Future<LatLng?> _getAutocompleteBiasPosition() {
+    if (_autocompleteLocationChecked) {
+      return Future.value(_autocompleteBiasPosition);
+    }
+    if (_autocompleteBiasPosition != null) {
+      return Future.value(_autocompleteBiasPosition);
+    }
+    return _autocompletePositionRequest ??= _loadAutocompleteBiasPosition();
+  }
+
+  Future<LatLng?> _loadAutocompleteBiasPosition() async {
+    try {
+      _autocompleteLocationChecked = true;
+      final permissionGranted = await LocationService.instance
+          .ensurePermission();
+      if (!permissionGranted) return null;
+
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.medium,
+      ).timeout(const Duration(seconds: 8));
+      _autocompleteBiasPosition = LatLng(position.latitude, position.longitude);
+      return _autocompleteBiasPosition;
+    } catch (_) {
+      // Sin GPS/permisos se conserva la búsqueda nacional sin sesgo de ubicación.
+      return null;
+    } finally {
+      _autocompletePositionRequest = null;
+    }
   }
 
   void _selectOrigin(String place) async {
@@ -732,10 +810,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Ubicación (${position.latitude.toStringAsFixed(5)}, ${position.longitude.toStringAsFixed(5)})';
   }
 
-  Future<void> _startPickingOnMap(
-    String target, {
-    LatLng? initialPoint,
-  }) async {
+  Future<void> _startPickingOnMap(String target, {LatLng? initialPoint}) async {
     _originFocus.unfocus();
     _destinationFocus.unfocus();
 
@@ -774,14 +849,17 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isReverseGeocoding = true;
     });
-    _reverseGeocodeDebounce = Timer(const Duration(milliseconds: 350), () async {
-      final address = await _getAddressFromLatLng(target);
-      if (!mounted || _mapPickTarget == null) return;
-      setState(() {
-        _mapPickedAddress = address;
-        _isReverseGeocoding = false;
-      });
-    });
+    _reverseGeocodeDebounce = Timer(
+      const Duration(milliseconds: 350),
+      () async {
+        final address = await _getAddressFromLatLng(target);
+        if (!mounted || _mapPickTarget == null) return;
+        setState(() {
+          _mapPickedAddress = address;
+          _isReverseGeocoding = false;
+        });
+      },
+    );
   }
 
   Future<void> _confirmMapPickedLocation() async {
@@ -922,11 +1000,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
             if (route['legs'] != null && route['legs'].isNotEmpty) {
               final leg = route['legs'][0];
-              final distanceMeters = (leg['distance']?['value'] as num?)?.toDouble() ?? 0.0;
-              final durationSeconds = (leg['duration']?['value'] as num?)?.toDouble() ?? 0.0;
+              final distanceMeters =
+                  (leg['distance']?['value'] as num?)?.toDouble() ?? 0.0;
+              final durationSeconds =
+                  (leg['duration']?['value'] as num?)?.toDouble() ?? 0.0;
               _distanceKm = distanceMeters / 1000.0;
               _durationMinutes = durationSeconds / 60.0;
-              _durationText = leg['duration']?['text'] ?? '${_durationMinutes.round()} min';
+              _durationText =
+                  leg['duration']?['text'] ?? '${_durationMinutes.round()} min';
 
               _estimatedFare = _pricingSettings
                   .quote(
@@ -1040,8 +1121,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final livePricing = pricingSnapshot.data ?? _pricingSettings;
             return StatefulBuilder(
               builder: (BuildContext context, StateSetter setModalState) {
-                final int? quoteHour =
-                    _selectedServiceType == 'Programar viaje'
+                final int? quoteHour = _selectedServiceType == 'Programar viaje'
                     ? scheduledTripAt.hour
                     : null;
                 final FareQuote activeQuote = livePricing.quote(
@@ -1096,7 +1176,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               const Text(
                                 'Precio sugerido por el sistema',
-                                style: TextStyle(color: Colors.grey, fontSize: 12),
+                                style: TextStyle(
+                                  color: Colors.grey,
+                                  fontSize: 12,
+                                ),
                               ),
                               const SizedBox(height: 5),
                               Text(
@@ -1131,460 +1214,509 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                         ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'Tipo de servicio:',
-                      style: TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('Viaje')),
-                            selected: _selectedServiceType == 'Viaje',
-                            selectedColor: const Color(0xFFF9D408),
-                            backgroundColor: const Color(0xFF2A2A2A),
-                            labelStyle: TextStyle(
-                              color: _selectedServiceType == 'Viaje'
-                                  ? Colors.black
-                                  : Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            onSelected: (bool selected) {
-                              setModalState(() {
-                                _selectedServiceType = 'Viaje';
-                              });
-                            },
-                          ),
+                        const SizedBox(height: 20),
+                        const Text(
+                          'Tipo de servicio:',
+                          style: TextStyle(color: Colors.white70, fontSize: 14),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('Programar viaje')),
-                            selected: _selectedServiceType == 'Programar viaje',
-                            selectedColor: const Color(0xFFF9D408),
-                            backgroundColor: const Color(0xFF2A2A2A),
-                            labelStyle: TextStyle(
-                              color: _selectedServiceType == 'Programar viaje'
-                                  ? Colors.black
-                                  : Colors.white,
-                              fontWeight: FontWeight.bold,
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(child: Text('Viaje')),
+                                selected: _selectedServiceType == 'Viaje',
+                                selectedColor: const Color(0xFFF9D408),
+                                backgroundColor: const Color(0xFF2A2A2A),
+                                labelStyle: TextStyle(
+                                  color: _selectedServiceType == 'Viaje'
+                                      ? Colors.black
+                                      : Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                onSelected: (bool selected) {
+                                  setModalState(() {
+                                    _selectedServiceType = 'Viaje';
+                                  });
+                                },
+                              ),
                             ),
-                            onSelected: (bool selected) {
-                              setModalState(() {
-                                _selectedServiceType = 'Programar viaje';
-                              });
-                            },
-                          ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ChoiceChip(
+                                label: const Center(
+                                  child: Text('Programar viaje'),
+                                ),
+                                selected:
+                                    _selectedServiceType == 'Programar viaje',
+                                selectedColor: const Color(0xFFF9D408),
+                                backgroundColor: const Color(0xFF2A2A2A),
+                                labelStyle: TextStyle(
+                                  color:
+                                      _selectedServiceType == 'Programar viaje'
+                                      ? Colors.black
+                                      : Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                onSelected: (bool selected) {
+                                  setModalState(() {
+                                    _selectedServiceType = 'Programar viaje';
+                                  });
+                                },
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    if (_selectedServiceType == 'Programar viaje') ...[
-                      const SizedBox(height: 20),
-                      const Text(
-                        'Fecha y hora del viaje:',
-                        style: TextStyle(color: Colors.white70, fontSize: 14),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(
-                                  color: Color(0xFFF9D408),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                              ),
-                              onPressed: () async {
-                                final today = DateTime.now();
-                                final selectedDate = await showDatePicker(
-                                  context: context,
-                                  initialDate: scheduledTripAt,
-                                  firstDate: DateTime(
-                                    today.year,
-                                    today.month,
-                                    today.day,
-                                  ),
-                                  lastDate: DateTime(
-                                    today.year,
-                                    today.month,
-                                    today.day + 7,
-                                  ),
-                                  helpText: 'Selecciona el día del viaje',
-                                );
-                                if (selectedDate != null) {
-                                  setModalState(() {
-                                    scheduledTripAt = DateTime(
-                                      selectedDate.year,
-                                      selectedDate.month,
-                                      selectedDate.day,
-                                      scheduledTripAt.hour,
-                                      scheduledTripAt.minute,
-                                    );
-                                  });
-                                }
-                              },
-                              icon: const Icon(Icons.calendar_today),
-                              label: Text(
-                                MaterialLocalizations.of(
-                                  context,
-                                ).formatMediumDate(scheduledTripAt),
-                              ),
+                        if (_selectedServiceType == 'Programar viaje') ...[
+                          const SizedBox(height: 20),
+                          const Text(
+                            'Fecha y hora del viaje:',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 14,
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(
-                                  color: Color(0xFFF9D408),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                              ),
-                              onPressed: () async {
-                                final selectedTime = await showTimePicker(
-                                  context: context,
-                                  initialTime: TimeOfDay.fromDateTime(
-                                    scheduledTripAt,
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(
+                                      color: Color(0xFFF9D408),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
                                   ),
-                                  helpText: 'Selecciona la hora del viaje',
-                                );
-                                if (selectedTime != null) {
-                                  setModalState(() {
-                                    scheduledTripAt = DateTime(
-                                      scheduledTripAt.year,
-                                      scheduledTripAt.month,
-                                      scheduledTripAt.day,
-                                      selectedTime.hour,
-                                      selectedTime.minute,
+                                  onPressed: () async {
+                                    final today = DateTime.now();
+                                    final selectedDate = await showDatePicker(
+                                      context: context,
+                                      initialDate: scheduledTripAt,
+                                      firstDate: DateTime(
+                                        today.year,
+                                        today.month,
+                                        today.day,
+                                      ),
+                                      lastDate: DateTime(
+                                        today.year,
+                                        today.month,
+                                        today.day + 7,
+                                      ),
+                                      helpText: 'Selecciona el día del viaje',
                                     );
-                                  });
-                                }
-                              },
-                              icon: const Icon(Icons.access_time),
-                              label: Text(
-                                MaterialLocalizations.of(
-                                  context,
-                                ).formatTimeOfDay(
-                                  TimeOfDay.fromDateTime(scheduledTripAt),
+                                    if (selectedDate != null) {
+                                      setModalState(() {
+                                        scheduledTripAt = DateTime(
+                                          selectedDate.year,
+                                          selectedDate.month,
+                                          selectedDate.day,
+                                          scheduledTripAt.hour,
+                                          scheduledTripAt.minute,
+                                        );
+                                      });
+                                    }
+                                  },
+                                  icon: const Icon(Icons.calendar_today),
+                                  label: Text(
+                                    MaterialLocalizations.of(context)
+                                        .formatMediumDate(scheduledTripAt),
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(
+                                      color: Color(0xFFF9D408),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
+                                  ),
+                                  onPressed: () async {
+                                    final selectedTime = await showTimePicker(
+                                      context: context,
+                                      initialTime: TimeOfDay.fromDateTime(
+                                        scheduledTripAt,
+                                      ),
+                                      helpText: 'Selecciona la hora del viaje',
+                                    );
+                                    if (selectedTime != null) {
+                                      setModalState(() {
+                                        scheduledTripAt = DateTime(
+                                          scheduledTripAt.year,
+                                          scheduledTripAt.month,
+                                          scheduledTripAt.day,
+                                          selectedTime.hour,
+                                          selectedTime.minute,
+                                        );
+                                      });
+                                    }
+                                  },
+                                  icon: const Icon(Icons.access_time),
+                                  label: Text(
+                                    MaterialLocalizations.of(
+                                      context,
+                                    ).formatTimeOfDay(
+                                      TimeOfDay.fromDateTime(scheduledTripAt),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Text(
+                            'Puedes programar desde hoy hasta dentro de 7 días.',
+                            style: TextStyle(
+                              color: Colors.white54,
+                              fontSize: 12,
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Puedes programar desde hoy hasta dentro de 7 días.',
-                        style: TextStyle(color: Colors.white54, fontSize: 12),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    const Text(
-                      '¿Llevas carga adicional?',
-                      style: TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF2A2A2A),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: carriesCargo
-                              ? const Color(0xFFF9D408)
-                              : Colors.transparent,
-                          width: 2,
+                        const SizedBox(height: 20),
+                        const Text(
+                          '¿Llevas carga adicional?',
+                          style: TextStyle(color: Colors.white70, fontSize: 14),
                         ),
-                      ),
-                      child: SwitchListTile(
-                        value: carriesCargo,
-                        onChanged: (value) {
-                          setModalState(() => carriesCargo = value);
-                        },
-                        activeThumbColor: const Color(0xFFF9D408),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                        ),
-                        title: const Text(
-                          'Sí, llevo carga adicional',
-                          style: TextStyle(color: Colors.white, fontSize: 13),
-                        ),
-                        subtitle: Text(
-                          carriesCargo
-                              ? 'Costo base sugerido: S/ ${livePricing.luggageFee.toStringAsFixed(2)} (negociable con el conductor)'
-                              : 'Opcional (bultos, maletas o paquetes grandes)',
-                          style: TextStyle(
-                            color: carriesCargo ? const Color(0xFFF9D408) : Colors.white54,
-                            fontSize: 11,
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2A2A2A),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: carriesCargo
+                                  ? const Color(0xFFF9D408)
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
                           ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'Método de pago:',
-                      style: TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: ['Efectivo', 'Yape', 'Plin'].map((method) {
-                        bool isSelected = _selectedPaymentMethod == method;
-                        return GestureDetector(
-                          onTap: () {
-                            setModalState(() {
-                              _selectedPaymentMethod = method;
-                            });
-                          },
-                          child: Container(
-                            width: 95,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF2A2A2A),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isSelected
-                                    ? const Color(0xFFF9D408)
-                                    : Colors.transparent,
-                                width: 2,
+                          child: SwitchListTile(
+                            value: carriesCargo,
+                            onChanged: (value) {
+                              setModalState(() => carriesCargo = value);
+                            },
+                            activeThumbColor: const Color(0xFFF9D408),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                            ),
+                            title: const Text(
+                              'Sí, llevo carga adicional',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
                               ),
                             ),
-                            child: Column(
-                              children: [
-                                Icon(
-                                  method == 'Efectivo'
-                                      ? Icons.money
-                                      : Icons.phone_android,
-                                  color: isSelected
-                                      ? const Color(0xFFF9D408)
-                                      : Colors.grey,
+                            subtitle: Text(
+                              carriesCargo
+                                  ? 'Costo base sugerido: S/ ${livePricing.luggageFee.toStringAsFixed(2)} (negociable con el conductor)'
+                                  : 'Opcional (bultos, maletas o paquetes grandes)',
+                              style: TextStyle(
+                                color: carriesCargo
+                                    ? const Color(0xFFF9D408)
+                                    : Colors.white54,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        const Text(
+                          'Método de pago:',
+                          style: TextStyle(color: Colors.white70, fontSize: 14),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: ['Efectivo', 'Yape', 'Plin'].map((method) {
+                            bool isSelected = _selectedPaymentMethod == method;
+                            return GestureDetector(
+                              onTap: () {
+                                setModalState(() {
+                                  _selectedPaymentMethod = method;
+                                });
+                              },
+                              child: Container(
+                                width: 95,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 12,
                                 ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  method,
-                                  style: TextStyle(
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF2A2A2A),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
                                     color: isSelected
                                         ? const Color(0xFFF9D408)
-                                        : Colors.white,
+                                        : Colors.transparent,
+                                    width: 2,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      method == 'Efectivo'
+                                          ? Icons.money
+                                          : Icons.phone_android,
+                                      color: isSelected
+                                          ? const Color(0xFFF9D408)
+                                          : Colors.grey,
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      method,
+                                      style: TextStyle(
+                                        color: isSelected
+                                            ? const Color(0xFFF9D408)
+                                            : Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 30),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text(
+                                'Cancelar',
+                                style: TextStyle(color: Colors.grey),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF9D408),
+                                  foregroundColor: Colors.black,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                onPressed: isSubmitting
+                                    ? null
+                                    : () async {
+                                        if (_selectedServiceType ==
+                                                'Programar viaje' &&
+                                            !scheduledTripAt.isAfter(
+                                              DateTime.now(),
+                                            )) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Selecciona una hora futura para tu viaje.',
+                                                  ),
+                                                ),
+                                              );
+                                          return;
+                                        }
+
+                                        final user =
+                                            AuthService.instance.currentUser;
+                                        if (user == null) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Inicia sesión para solicitar un viaje.',
+                                                  ),
+                                                ),
+                                              );
+                                          return;
+                                        }
+
+                                        setModalState(
+                                          () => isSubmitting = true,
+                                        );
+                                        final isScheduled =
+                                            _selectedServiceType ==
+                                            'Programar viaje';
+
+                                        try {
+                                          LatLng? originCoords =
+                                              _originLatLng ??
+                                              await _getLatLngFromAddress(
+                                                _originController.text,
+                                              );
+                                          LatLng? destCoords =
+                                              _destinationLatLng ??
+                                              await _getLatLngFromAddress(
+                                                _destinationController.text,
+                                              );
+
+                                          if (originCoords == null) {
+                                            final currentPos =
+                                                await LocationService.instance
+                                                    .current();
+                                            originCoords = LatLng(
+                                              currentPos.latitude,
+                                              currentPos.longitude,
+                                            );
+                                          }
+
+                                          final tripData = {
+                                            'passengerId': user.uid,
+                                            'passengerName': user.name,
+                                            'passengerPhone': user.phone,
+                                            'originAddress':
+                                                _originController
+                                                    .text
+                                                    .isNotEmpty
+                                                ? _originController.text
+                                                : 'Mi ubicación actual',
+                                            'destinationAddress':
+                                                _destinationController.text,
+                                            'origin': GeoPoint(
+                                              originCoords.latitude,
+                                              originCoords.longitude,
+                                            ),
+                                            'destination': destCoords != null
+                                                ? GeoPoint(
+                                                    destCoords.latitude,
+                                                    destCoords.longitude,
+                                                  )
+                                                : null,
+                                            'fareAmount': activeQuote.total,
+                                            'distanceKm': _distanceKm,
+                                            'durationMinutes': _durationMinutes,
+                                            'durationText': _durationText,
+                                            'paymentMethod':
+                                                _selectedPaymentMethod,
+                                            'serviceType':
+                                                _selectedServiceType ==
+                                                    'Programar viaje'
+                                                ? 'Programar viaje'
+                                                : 'Viaje',
+                                            'vehicleType': 'MotoTaxi',
+                                            'category': 'moto',
+                                            'isIntercityCar': false,
+                                            'carriesCargo': carriesCargo,
+                                            'city': user.city ?? 'Tarapoto',
+                                            if (_selectedServiceType ==
+                                                'Programar viaje')
+                                              'scheduledAt': Timestamp.fromDate(
+                                                scheduledTripAt,
+                                              ),
+                                            'status': isScheduled
+                                                ? 'scheduled'
+                                                : 'pending',
+                                            'driverId': null,
+                                            'completedAt': null,
+                                            'createdAtMs': DateTime.now()
+                                                .millisecondsSinceEpoch,
+                                            'createdAt':
+                                                FieldValue.serverTimestamp(),
+                                          };
+
+                                          DocumentReference tripRef;
+                                          if (_selectedServiceType ==
+                                              'Programar viaje') {
+                                            // TODO: Las reservas necesitan su propio flujo de despacho
+                                            tripRef = await FirebaseFirestore
+                                                .instance
+                                                .collection('trips')
+                                                .add(tripData);
+                                          } else {
+                                            tripRef = await FirestoreService
+                                                .instance
+                                                .createTripWithDispatch(
+                                                  tripData,
+                                                  origin: GeoPoint(
+                                                    originCoords.latitude,
+                                                    originCoords.longitude,
+                                                  ),
+                                                );
+                                          }
+
+                                          if (!mounted || !context.mounted)
+                                            return;
+                                          Navigator.pop(context);
+
+                                          if (isScheduled) {
+                                            ScaffoldMessenger.of(this.context)
+                                                .showSnackBar(
+                                                  const SnackBar(
+                                                    content: Text(
+                                                      'Viaje reservado correctamente.',
+                                                    ),
+                                                  ),
+                                                );
+                                            setState(() => _selectedIndex = 1);
+                                            return;
+                                          }
+
+                                          if (!mounted) return;
+                                          setState(() {
+                                            _activeTripId = tripRef.id;
+                                            _isSearchingDriver = true;
+                                          });
+
+                                          _listenToTripUpdates(tripRef.id);
+
+                                          // Notificación flotante de confirmación para el pasajero
+                                          NotificationService.showSearchingDriverToPassenger(
+                                            tripId: tripRef.id,
+                                            destinationAddress:
+                                                _destinationController
+                                                    .text
+                                                    .isNotEmpty
+                                                ? _destinationController.text
+                                                : 'Destino solicitado',
+                                          );
+
+                                          _startSearchTimer();
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            setModalState(
+                                              () => isSubmitting = false,
+                                            );
+                                          }
+                                          if (mounted) {
+                                            ScaffoldMessenger.of(
+                                              this.context,
+                                            ).showSnackBar(
+                                              SnackBar(
+                                                content: Text(
+                                                  'No se pudo guardar el viaje: $e',
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
+                                child: Text(
+                                  isSubmitting
+                                      ? _selectedServiceType ==
+                                                'Programar viaje'
+                                            ? 'Reservando viaje...'
+                                            : 'Solicitando viaje...'
+                                      : 'Solicitar viaje',
+                                  style: TextStyle(
+                                    fontSize: 16,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 30),
-                    Row(
-                      children: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text(
-                            'Cancelar',
-                            style: TextStyle(color: Colors.grey),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFF9D408),
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
                               ),
                             ),
-                            onPressed: isSubmitting
-                                ? null
-                                : () async {
-                              if (_selectedServiceType == 'Programar viaje' &&
-                                  !scheduledTripAt.isAfter(DateTime.now())) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Selecciona una hora futura para tu viaje.',
-                                    ),
-                                  ),
-                                );
-                                return;
-                              }
-
-                              final user = AuthService.instance.currentUser;
-                              if (user == null) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Inicia sesión para solicitar un viaje.',
-                                    ),
-                                  ),
-                                );
-                                return;
-                              }
-
-                              setModalState(() => isSubmitting = true);
-                              final isScheduled =
-                                  _selectedServiceType == 'Programar viaje';
-
-                              try {
-                                LatLng? originCoords =
-                                    _originLatLng ??
-                                    await _getLatLngFromAddress(
-                                      _originController.text,
-                                    );
-                                LatLng? destCoords =
-                                    _destinationLatLng ??
-                                    await _getLatLngFromAddress(
-                                      _destinationController.text,
-                                    );
-
-                                if (originCoords == null) {
-                                  final currentPos = await LocationService
-                                      .instance
-                                      .current();
-                                  originCoords = LatLng(
-                                    currentPos.latitude,
-                                    currentPos.longitude,
-                                  );
-                                }
-
-                              final tripData = {
-                                'passengerId': user.uid,
-                                'passengerName': user.name,
-                                'passengerPhone': user.phone,
-                                'originAddress':
-                                    _originController.text.isNotEmpty
-                                    ? _originController.text
-                                    : 'Mi ubicación actual',
-                                'destinationAddress':
-                                    _destinationController.text,
-                                'origin': GeoPoint(
-                                  originCoords.latitude,
-                                  originCoords.longitude,
-                                ),
-                                'destination': destCoords != null
-                                    ? GeoPoint(
-                                        destCoords.latitude,
-                                        destCoords.longitude,
-                                      )
-                                    : null,
-                                'fareAmount': activeQuote.total,
-                                'distanceKm': _distanceKm,
-                                'durationMinutes': _durationMinutes,
-                                'durationText': _durationText,
-                                'paymentMethod': _selectedPaymentMethod,
-                                'serviceType': _selectedServiceType == 'Programar viaje'
-                                    ? 'Programar viaje'
-                                    : 'Viaje',
-                                'vehicleType': 'MotoTaxi',
-                                'category': 'moto',
-                                'isIntercityCar': false,
-                                'carriesCargo': carriesCargo,
-                                'city': user.city ?? 'Tarapoto',
-                                if (_selectedServiceType ==
-                                    'Programar viaje')
-                                  'scheduledAt': Timestamp.fromDate(
-                                    scheduledTripAt,
-                                  ),
-                                'status': isScheduled ? 'scheduled' : 'pending',
-                                'driverId': null,
-                                'completedAt': null,
-                                'createdAtMs':
-                                    DateTime.now().millisecondsSinceEpoch,
-                                'createdAt': FieldValue.serverTimestamp(),
-                              };
-                              
-                              DocumentReference tripRef;
-                              if (_selectedServiceType == 'Programar viaje') {
-                                // TODO: Las reservas necesitan su propio flujo de despacho
-                                tripRef = await FirebaseFirestore.instance.collection('trips').add(tripData);
-                              } else {
-                                tripRef = await FirestoreService.instance.createTripWithDispatch(
-                                  tripData,
-                                  origin: GeoPoint(originCoords.latitude, originCoords.longitude),
-                                );
-                              }
-
-                                if (!mounted || !context.mounted) return;
-                                Navigator.pop(context);
-
-                                if (isScheduled) {
-                                  ScaffoldMessenger.of(
-                                    this.context,
-                                  ).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Viaje reservado correctamente.',
-                                      ),
-                                    ),
-                                  );
-                                  setState(() => _selectedIndex = 1);
-                                  return;
-                                }
-
-                                if (!mounted) return;
-                                setState(() {
-                                  _activeTripId = tripRef.id;
-                                  _isSearchingDriver = true;
-                                });
-
-                                _listenToTripUpdates(tripRef.id);
-
-                                // Notificación flotante de confirmación para el pasajero
-                                NotificationService.showSearchingDriverToPassenger(
-                                  tripId: tripRef.id,
-                                  destinationAddress:
-                                      _destinationController.text.isNotEmpty
-                                      ? _destinationController.text
-                                      : 'Destino solicitado',
-                                );
-
-                                _startSearchTimer();
-                              } catch (e) {
-                                if (context.mounted) {
-                                  setModalState(() => isSubmitting = false);
-                                }
-                                if (mounted) {
-                                  ScaffoldMessenger.of(
-                                    this.context,
-                                  ).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'No se pudo guardar el viaje: $e',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
-                            child: Text(
-                              isSubmitting
-                                  ? _selectedServiceType == 'Programar viaje'
-                                        ? 'Reservando viaje...'
-                                        : 'Solicitando viaje...'
-                                  : 'Solicitar viaje',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                ),
-              ),
-            );
+                  ),
+                );
               },
             );
           },
@@ -1642,14 +1774,14 @@ class _HomeScreenState extends State<HomeScreen> {
             final dispatchExhausted = data['dispatchExhausted'] ?? false;
             final queue = data['dispatchQueue'] as List<dynamic>? ?? [];
             final dIndex = data['dispatchIndex'] ?? 0;
-            
+
             if (mounted) {
               setState(() {
                 _dispatchQueueLength = queue.length;
                 _currentDispatchIndex = dIndex;
               });
             }
-            
+
             final requiredSeconds = queue.length * 33;
             if (_remainingSeconds < requiredSeconds && !dispatchExhausted) {
               _remainingSeconds = requiredSeconds < 180 ? 180 : requiredSeconds;
@@ -1674,14 +1806,22 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_lastDispatchKey != dispatchKey) {
                 _dispatchTimer?.cancel();
                 _lastDispatchKey = dispatchKey;
-                _dispatchTimer = Timer(const Duration(seconds: AppConfig.kDispatchTimeoutSeconds + 3), () {
-                  FirestoreService.instance.advanceDispatch(tripId, expectedIndex: dIndex);
-                });
+                _dispatchTimer = Timer(
+                  const Duration(
+                    seconds: AppConfig.kDispatchTimeoutSeconds + 3,
+                  ),
+                  () {
+                    FirestoreService.instance.advanceDispatch(
+                      tripId,
+                      expectedIndex: dIndex,
+                    );
+                  },
+                );
               }
             }
           } else if (status == 'cancelled') {
-             _dispatchTimer?.cancel();
-             _searchTimer?.cancel();
+            _dispatchTimer?.cancel();
+            _searchTimer?.cancel();
           }
         });
   }
@@ -1700,9 +1840,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (docSnap.exists) {
           final data = docSnap.data() ?? {};
           if (_isAutoTrip(data)) {
-            final carId = data['carId']?.toString() ??
-                data['driverId']?.toString() ??
-                '';
+            final carId =
+                data['carId']?.toString() ?? data['driverId']?.toString() ?? '';
             final seatNumber = (data['seatNumber'] as num?)?.toInt() ?? 2;
             if (carId.isNotEmpty) {
               await IntercityVehicleRepository.instance.cancelSeatReservation(
@@ -1716,10 +1855,10 @@ class _HomeScreenState extends State<HomeScreen> {
             .collection('trips')
             .doc(_activeTripId)
             .update({
-          'status': 'cancelled',
-          'cancelledBy': 'passenger',
-          'cancelledAt': FieldValue.serverTimestamp(),
-        });
+              'status': 'cancelled',
+              'cancelledBy': 'passenger',
+              'cancelledAt': FieldValue.serverTimestamp(),
+            });
       } catch (e) {}
     }
 
@@ -2066,7 +2205,12 @@ class _HomeScreenState extends State<HomeScreen> {
           left: 0,
           right: 0,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 90),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.of(context).viewInsets.bottom > 0 ? 16 : 90,
+            ),
             decoration: BoxDecoration(
               color: _isSearchingDriver
                   ? const Color(0xFF1E1E1E)
@@ -2248,14 +2392,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                     Expanded(
                                       child: ElevatedButton(
                                         onPressed: () {
-                                          FirestoreService.instance.resetDispatch(_activeTripId!);
+                                          FirestoreService.instance
+                                              .resetDispatch(_activeTripId!);
                                           _startSearchTimer();
                                           setState(() {
                                             _dispatchExhaustedUI = false;
                                           });
                                         },
                                         style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFFF9D408),
+                                          backgroundColor: const Color(
+                                            0xFFF9D408,
+                                          ),
                                           foregroundColor: Colors.black,
                                         ),
                                         child: const Text('Reintentar'),
@@ -2267,7 +2414,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                         onPressed: _cancelSearch,
                                         style: OutlinedButton.styleFrom(
                                           foregroundColor: Colors.redAccent,
-                                          side: const BorderSide(color: Colors.redAccent),
+                                          side: const BorderSide(
+                                            color: Colors.redAccent,
+                                          ),
                                         ),
                                         child: const Text('Cancelar'),
                                       ),
@@ -2276,7 +2425,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ] else ...[
                                 Text(
-                                  _dispatchQueueLength > 0 
+                                  _dispatchQueueLength > 0
                                       ? 'Buscando conductor… (${_currentDispatchIndex + 1} de $_dispatchQueueLength)'
                                       : 'Buscando conductor cercano...',
                                   style: const TextStyle(
@@ -2373,11 +2522,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                     child: const Text(
                                       'Cancelar Viaje',
                                       style: TextStyle(
-                                      fontWeight: FontWeight.bold,
+                                        fontWeight: FontWeight.bold,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -2441,8 +2590,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       : FontWeight.normal,
                                   fontSize: 12,
                                 ),
-                                onSelected: (_) =>
-                                    _startPickingOnMap('origin'),
+                                onSelected: (_) => _startPickingOnMap('origin'),
                               ),
                             ),
                             const SizedBox(width: 10),
@@ -2524,11 +2672,16 @@ class _HomeScreenState extends State<HomeScreen> {
                                       if (isPickingOrigin) {
                                         _originController.clear();
                                         _originLatLng = null;
-                                        _markers.removeWhere((m) => m.markerId.value == 'origin');
+                                        _markers.removeWhere(
+                                          (m) => m.markerId.value == 'origin',
+                                        );
                                       } else {
                                         _destinationController.clear();
                                         _destinationLatLng = null;
-                                        _markers.removeWhere((m) => m.markerId.value == 'destination');
+                                        _markers.removeWhere(
+                                          (m) =>
+                                              m.markerId.value == 'destination',
+                                        );
                                       }
                                       _polylines.clear();
                                       _tripSelected = false;
@@ -2657,7 +2810,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
                                       children: [
                                         Icon(
                                           _isCarMode
@@ -2700,14 +2854,14 @@ class _HomeScreenState extends State<HomeScreen> {
                                       ),
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
-                                        color: const Color(
-                                          0xFFF9D408,
-                                        ).withValues(alpha: 0.25),
+                                        color: const Color(0xFFF9D408)
+                                            .withValues(alpha: 0.25),
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       child: const Row(
                                         mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment: CrossAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
                                         children: [
                                           Icon(
                                             Icons.map_outlined,
@@ -2863,239 +3017,256 @@ class _HomeScreenState extends State<HomeScreen> {
                               setState(() {
                                 _carDestinationCity = value;
                                 if (_carOriginCity == value) {
-                                  _carOriginCity = _intercityOptions
-                                      .firstWhere((c) => c != value);
+                                  _carOriginCity = _intercityOptions.firstWhere(
+                                    (c) => c != value,
+                                  );
                                 }
                               });
                             },
                           ),
                         ] else ...[
-                        TextField(
-                          controller: _originController,
-                          focusNode: _originFocus,
-                          onChanged: _onOriginSearchChanged,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: Colors.white,
-                            hintText: 'De: Mi ubicación actual',
-                            hintStyle: const TextStyle(color: Colors.grey),
-                            prefixIcon: const Icon(
-                              Icons.trip_origin,
-                              color: Colors.black,
-                              size: 20,
-                            ),
-                            suffixIcon: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_originController.text.isNotEmpty)
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.clear,
-                                      color: Colors.black54,
-                                      size: 20,
-                                    ),
-                                    onPressed: _clearOrigin,
-                                  ),
-                                IconButton(
-                                  tooltip: 'Seleccionar origen en el mapa',
-                                  icon: const Icon(
-                                    Icons.pin_drop_outlined,
-                                    color: Colors.green,
-                                    size: 22,
-                                  ),
-                                  onPressed: () =>
-                                      _startPickingOnMap('origin'),
-                                ),
-                              ],
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 14,
-                              horizontal: 12,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
-                                width: 1,
-                              ),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: const BorderSide(
+                          TextField(
+                            key: _originFieldKey,
+                            controller: _originController,
+                            focusNode: _originFocus,
+                            onChanged: _onOriginSearchChanged,
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: Colors.white,
+                              hintText: 'De: Mi ubicación actual',
+                              hintStyle: const TextStyle(color: Colors.grey),
+                              prefixIcon: const Icon(
+                                Icons.trip_origin,
                                 color: Colors.black,
-                                width: 1,
+                                size: 20,
                               ),
-                            ),
-                          ),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        if (_isSearchingOrigin) ...[
-                          const SizedBox(height: 5),
-                          Container(
-                            constraints: const BoxConstraints(maxHeight: 210),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
-                            ),
-                            child: ListView.builder(
-                              shrinkWrap: true,
-                              itemCount: _originSuggestions.length + 1,
-                              itemBuilder: (context, index) {
-                                if (index == 0) {
-                                  return ListTile(
-                                    dense: true,
-                                    leading: const Icon(
-                                      Icons.map,
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_originController.text.isNotEmpty)
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.clear,
+                                        color: Colors.black54,
+                                        size: 20,
+                                      ),
+                                      onPressed: _clearOrigin,
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Seleccionar origen en el mapa',
+                                    icon: const Icon(
+                                      Icons.pin_drop_outlined,
                                       color: Colors.green,
-                                      size: 20,
+                                      size: 22,
                                     ),
-                                    title: const Text(
-                                      'Seleccionar origen directamente en el mapa',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.black87,
-                                      ),
-                                    ),
-                                    onTap: () => _startPickingOnMap('origin'),
-                                  );
-                                }
-                                final suggestion =
-                                    _originSuggestions[index - 1];
-                                return ListTile(
-                                  leading: const Icon(
-                                    Icons.location_on,
-                                    color: Colors.grey,
-                                    size: 20,
+                                    onPressed: () =>
+                                        _startPickingOnMap('origin'),
                                   ),
-                                  title: Text(
-                                    suggestion,
-                                    style: const TextStyle(fontSize: 13),
-                                  ),
-                                  onTap: () => _selectOrigin(suggestion),
-                                );
-                              },
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _destinationController,
-                          focusNode: _destinationFocus,
-                          onChanged: _onDestinationSearchChanged,
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: Colors.white,
-                            hintText: 'A: ¿A dónde vas?',
-                            hintStyle: const TextStyle(color: Colors.grey),
-                            prefixIcon: const Icon(
-                              Icons.flag,
-                              color: Colors.black,
-                              size: 20,
-                            ),
-                            suffixIcon: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (_destinationController.text.isNotEmpty)
-                                  IconButton(
-                                    icon: const Icon(
-                                      Icons.clear,
-                                      color: Colors.black54,
-                                      size: 20,
-                                    ),
-                                    onPressed: _clearDestination,
-                                  ),
-                                IconButton(
-                                  tooltip: 'Seleccionar destino en el mapa',
-                                  icon: const Icon(
-                                    Icons.pin_drop_outlined,
-                                    color: Colors.redAccent,
-                                    size: 22,
-                                  ),
-                                  onPressed: () =>
-                                      _startPickingOnMap('destination'),
+                                ],
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 14,
+                                horizontal: 12,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                  width: 1,
                                 ),
-                              ],
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              vertical: 14,
-                              horizontal: 12,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide(
-                                color: Colors.grey.shade300,
-                                width: 1,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: Colors.black,
+                                  width: 1,
+                                ),
                               ),
                             ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: const BorderSide(
-                                color: Colors.black,
-                                width: 1,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Colors.black87,
+                            ),
+                          ),
+                          if (_isSearchingOrigin) ...[
+                            const SizedBox(height: 5),
+                            Container(
+                              constraints: BoxConstraints(
+                                maxHeight: MediaQuery.of(context)
+                                            .viewInsets
+                                            .bottom >
+                                        0
+                                    ? 120
+                                    : 210,
                               ),
-                            ),
-                          ),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        if (_isSearchingDestination) ...[
-                          const SizedBox(height: 5),
-                          Container(
-                            constraints: const BoxConstraints(maxHeight: 210),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey.shade300),
-                            ),
-                            child: ListView.builder(
-                              shrinkWrap: true,
-                              itemCount: _destinationSuggestions.length + 1,
-                              itemBuilder: (context, index) {
-                                if (index == 0) {
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade300),
+                              ),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                itemCount: _originSuggestions.length + 1,
+                                itemBuilder: (context, index) {
+                                  if (index == 0) {
+                                    return ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Icons.map,
+                                        color: Colors.green,
+                                        size: 20,
+                                      ),
+                                      title: const Text(
+                                        'Seleccionar origen directamente en el mapa',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.black87,
+                                        ),
+                                      ),
+                                      onTap: () => _startPickingOnMap('origin'),
+                                    );
+                                  }
+                                  final suggestion =
+                                      _originSuggestions[index - 1];
                                   return ListTile(
-                                    dense: true,
                                     leading: const Icon(
-                                      Icons.map,
-                                      color: Colors.redAccent,
+                                      Icons.location_on,
+                                      color: Colors.grey,
                                       size: 20,
                                     ),
-                                    title: const Text(
-                                      'Seleccionar destino directamente en el mapa',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.black87,
-                                      ),
+                                    title: Text(
+                                      suggestion,
+                                      style: const TextStyle(fontSize: 13),
                                     ),
-                                    onTap: () =>
-                                        _startPickingOnMap('destination'),
+                                    onTap: () => _selectOrigin(suggestion),
                                   );
-                                }
-                                final suggestion =
-                                    _destinationSuggestions[index - 1];
-                                return ListTile(
-                                  leading: const Icon(
-                                    Icons.location_on,
-                                    color: Colors.grey,
-                                    size: 20,
+                                },
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          TextField(
+                            key: _destinationFieldKey,
+                            controller: _destinationController,
+                            focusNode: _destinationFocus,
+                            onChanged: _onDestinationSearchChanged,
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: Colors.white,
+                              hintText: 'A: ¿A dónde vas?',
+                              hintStyle: const TextStyle(color: Colors.grey),
+                              prefixIcon: const Icon(
+                                Icons.flag,
+                                color: Colors.black,
+                                size: 20,
+                              ),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_destinationController.text.isNotEmpty)
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.clear,
+                                        color: Colors.black54,
+                                        size: 20,
+                                      ),
+                                      onPressed: _clearDestination,
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Seleccionar destino en el mapa',
+                                    icon: const Icon(
+                                      Icons.pin_drop_outlined,
+                                      color: Colors.redAccent,
+                                      size: 22,
+                                    ),
+                                    onPressed: () =>
+                                        _startPickingOnMap('destination'),
                                   ),
-                                  title: Text(
-                                    suggestion,
-                                    style: const TextStyle(fontSize: 13),
-                                  ),
-                                  onTap: () => _selectDestination(suggestion),
-                                );
-                              },
+                                ],
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 14,
+                                horizontal: 12,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: Colors.grey.shade300,
+                                  width: 1,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: Colors.black,
+                                  width: 1,
+                                ),
+                              ),
+                            ),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Colors.black87,
                             ),
                           ),
-                        ],
+                          if (_isSearchingDestination) ...[
+                            const SizedBox(height: 5),
+                            Container(
+                              constraints: BoxConstraints(
+                                maxHeight: MediaQuery.of(context)
+                                            .viewInsets
+                                            .bottom >
+                                        0
+                                    ? 120
+                                    : 210,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade300),
+                              ),
+                              child: ListView.builder(
+                                shrinkWrap: true,
+                                itemCount: _destinationSuggestions.length + 1,
+                                itemBuilder: (context, index) {
+                                  if (index == 0) {
+                                    return ListTile(
+                                      dense: true,
+                                      leading: const Icon(
+                                        Icons.map,
+                                        color: Colors.redAccent,
+                                        size: 20,
+                                      ),
+                                      title: const Text(
+                                        'Seleccionar destino directamente en el mapa',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.black87,
+                                        ),
+                                      ),
+                                      onTap: () =>
+                                          _startPickingOnMap('destination'),
+                                    );
+                                  }
+                                  final suggestion =
+                                      _destinationSuggestions[index - 1];
+                                  return ListTile(
+                                    leading: const Icon(
+                                      Icons.location_on,
+                                      color: Colors.grey,
+                                      size: 20,
+                                    ),
+                                    title: Text(
+                                      suggestion,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                    onTap: () => _selectDestination(suggestion),
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 15),
                         const AdCarouselBanner(),
@@ -3174,8 +3345,8 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ],
     );
-    }
   }
+}
 
 class AdCarouselBanner extends StatelessWidget {
   const AdCarouselBanner({super.key});
@@ -3183,9 +3354,7 @@ class AdCarouselBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('ads')
-          .snapshots(),
+      stream: FirebaseFirestore.instance.collection('ads').snapshots(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           debugPrint('[ADS] Error en StreamBuilder de ads: ${snapshot.error}');
@@ -3503,4 +3672,3 @@ class _DynamicCarouselState extends State<_DynamicCarousel> {
     );
   }
 }
-
