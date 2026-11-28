@@ -28,6 +28,18 @@ import '../../config/app_config.dart';
 import '../../models/tariff_model.dart';
 import '../../widgets/frequent_places_sheet.dart';
 
+class _PlaceSuggestion {
+  final String description;
+  final String placeId;
+  final double? distanceMeters;
+
+  const _PlaceSuggestion({
+    required this.description,
+    required this.placeId,
+    this.distanceMeters,
+  });
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -57,8 +69,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isSearchingOrigin = false;
   bool _isSearchingDestination = false;
 
-  List<String> _originSuggestions = [];
-  List<String> _destinationSuggestions = [];
+  List<_PlaceSuggestion> _originSuggestions = [];
+  List<_PlaceSuggestion> _destinationSuggestions = [];
 
   LatLng? _originLatLng;
   LatLng? _destinationLatLng;
@@ -123,12 +135,16 @@ class _HomeScreenState extends State<HomeScreen> {
     // Asegurar que la melodía de bienvenida se detenga al cargar la pantalla principal del pasajero
     unawaited(SoundService.instance.stopAppEntrySound());
     _originController.text = '';
+    unawaited(_getAutocompleteBiasPosition(forceRefresh: true));
 
     _originFocus.addListener(() {
       setState(() {
         _isSearchingOrigin = _originFocus.hasFocus;
       });
       if (_originFocus.hasFocus) {
+        if (_autocompleteBiasPosition == null) {
+          unawaited(_getAutocompleteBiasPosition(forceRefresh: true));
+        }
         _keepSearchFieldVisible(_originFieldKey);
       }
     });
@@ -138,6 +154,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _isSearchingDestination = _destinationFocus.hasFocus;
       });
       if (_destinationFocus.hasFocus) {
+        if (_autocompleteBiasPosition == null) {
+          unawaited(_getAutocompleteBiasPosition(forceRefresh: true));
+        }
         _keepSearchFieldVisible(_destinationFieldKey);
       }
     });
@@ -575,9 +594,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _goToCurrentLocation() async {
     try {
       final pos = await LocationService.instance.current();
+      final currentLatLng = LatLng(pos.latitude, pos.longitude);
+      _autocompleteBiasPosition = currentLatLng;
+      _autocompleteLocationChecked = true;
       if (!mounted) return;
       await _mapController?.animateCamera(
-        CameraUpdate.newLatLngZoom(LatLng(pos.latitude, pos.longitude), 16),
+        CameraUpdate.newLatLngZoom(currentLatLng, 16),
       );
     } catch (e) {}
   }
@@ -610,7 +632,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    _originDebounce = Timer(const Duration(milliseconds: 500), () async {
+    _originDebounce = Timer(const Duration(milliseconds: 450), () async {
       _originSessionToken ??= _uuid.v4();
       setState(() {
         _isSearchingOrigin = true;
@@ -625,7 +647,7 @@ class _HomeScreenState extends State<HomeScreen> {
           '&key=$_apiKey'
           '&language=es'
           '&components=country:pe'
-          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
+          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&origin=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
           '&sessiontoken=$_originSessionToken',
         );
 
@@ -634,13 +656,14 @@ class _HomeScreenState extends State<HomeScreen> {
         if (response.statusCode == 200) {
           final data = json.decode(response.body);
           final List predictions = data['predictions'] ?? [];
-
-          List<String> resultados = predictions
-              .map<String>((prediction) => prediction['description'].toString())
-              .toList();
+          final ranked = await _rankPredictionsByProximity(
+            predictions,
+            biasPosition,
+          );
+          if (!mounted) return;
 
           setState(() {
-            _originSuggestions = resultados;
+            _originSuggestions = ranked;
           });
         }
       } catch (e) {
@@ -665,7 +688,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
-    _destinationDebounce = Timer(const Duration(milliseconds: 500), () async {
+    _destinationDebounce = Timer(const Duration(milliseconds: 450), () async {
       _destinationSessionToken ??= _uuid.v4();
       setState(() {
         _isSearchingDestination = true;
@@ -680,7 +703,7 @@ class _HomeScreenState extends State<HomeScreen> {
           '&key=$_apiKey'
           '&language=es'
           '&components=country:pe'
-          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
+          '${biasPosition == null ? '' : '&location=${biasPosition.latitude},${biasPosition.longitude}&origin=${biasPosition.latitude},${biasPosition.longitude}&radius=30000'}'
           '&sessiontoken=$_destinationSessionToken',
         );
 
@@ -689,13 +712,14 @@ class _HomeScreenState extends State<HomeScreen> {
         if (response.statusCode == 200) {
           final data = json.decode(response.body);
           final List predictions = data['predictions'] ?? [];
-
-          List<String> resultados = predictions
-              .map<String>((prediction) => prediction['description'].toString())
-              .toList();
+          final ranked = await _rankPredictionsByProximity(
+            predictions,
+            biasPosition,
+          );
+          if (!mounted) return;
 
           setState(() {
-            _destinationSuggestions = resultados;
+            _destinationSuggestions = ranked;
           });
         }
       } catch (e) {
@@ -708,11 +732,11 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<LatLng?> _getAutocompleteBiasPosition() {
-    if (_autocompleteLocationChecked) {
+  Future<LatLng?> _getAutocompleteBiasPosition({bool forceRefresh = false}) {
+    if (!forceRefresh && _autocompleteBiasPosition != null) {
       return Future.value(_autocompleteBiasPosition);
     }
-    if (_autocompleteBiasPosition != null) {
+    if (!forceRefresh && _autocompleteLocationChecked) {
       return Future.value(_autocompleteBiasPosition);
     }
     return _autocompletePositionRequest ??= _loadAutocompleteBiasPosition();
@@ -720,17 +744,31 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<LatLng?> _loadAutocompleteBiasPosition() async {
     try {
-      _autocompleteLocationChecked = true;
       final permissionGranted = await LocationService.instance
           .ensurePermission();
-      if (!permissionGranted) return null;
+      if (!permissionGranted) {
+        _autocompleteLocationChecked = true;
+        return null;
+      }
 
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.medium,
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 6));
       _autocompleteBiasPosition = LatLng(position.latitude, position.longitude);
+      _autocompleteLocationChecked = true;
       return _autocompleteBiasPosition;
     } catch (_) {
+      try {
+        final lastPos = await Geolocator.getLastKnownPosition();
+        if (lastPos != null) {
+          _autocompleteBiasPosition = LatLng(
+            lastPos.latitude,
+            lastPos.longitude,
+          );
+          _autocompleteLocationChecked = true;
+          return _autocompleteBiasPosition;
+        }
+      } catch (_) {}
       // Sin GPS/permisos se conserva la búsqueda nacional sin sesgo de ubicación.
       return null;
     } finally {
@@ -738,7 +776,104 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _selectOrigin(String place) async {
+  Future<LatLng?> _getLatLngFromPlaceId(String placeId) async {
+    if (placeId.isEmpty) return null;
+    try {
+      final url = Uri.parse(
+        'https://maps.googleapis.com/maps/api/place/details/json'
+        '?place_id=${Uri.encodeComponent(placeId)}'
+        '&fields=geometry'
+        '&key=$_apiKey',
+      );
+      final response = await http.get(url);
+      if (response.statusCode == 200) {
+        final data = json.decode(response.body);
+        final location = data['result']?['geometry']?['location'];
+        if (location != null) {
+          return LatLng(
+            (location['lat'] as num).toDouble(),
+            (location['lng'] as num).toDouble(),
+          );
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<_PlaceSuggestion>> _rankPredictionsByProximity(
+    List<dynamic> predictions,
+    LatLng? biasPosition,
+  ) async {
+    final raw = predictions
+        .map(
+          (p) => (
+            description: p['description']?.toString() ?? '',
+            placeId: p['place_id']?.toString() ?? '',
+            distanceMeters: (p['distance_meters'] as num?)?.toDouble(),
+          ),
+        )
+        .where((item) => item.description.isNotEmpty)
+        .toList();
+
+    if (biasPosition == null || raw.isEmpty) {
+      return raw
+          .map(
+            (r) => _PlaceSuggestion(
+              description: r.description,
+              placeId: r.placeId,
+              distanceMeters: r.distanceMeters,
+            ),
+          )
+          .toList();
+    }
+
+    final topCandidates = raw.take(6).toList();
+    final remainingCandidates = raw.skip(6).toList();
+
+    final rankedTop = await Future.wait(
+      topCandidates.map((item) async {
+        double? dist = item.distanceMeters;
+        if (dist == null && item.placeId.isNotEmpty) {
+          final coords = await _getLatLngFromPlaceId(item.placeId);
+          if (coords != null) {
+            dist = Geolocator.distanceBetween(
+              biasPosition.latitude,
+              biasPosition.longitude,
+              coords.latitude,
+              coords.longitude,
+            );
+          }
+        }
+        return _PlaceSuggestion(
+          description: item.description,
+          placeId: item.placeId,
+          distanceMeters: dist,
+        );
+      }),
+    );
+
+    rankedTop.sort((a, b) {
+      if (a.distanceMeters != null && b.distanceMeters != null) {
+        return a.distanceMeters!.compareTo(b.distanceMeters!);
+      }
+      if (a.distanceMeters != null) return -1;
+      if (b.distanceMeters != null) return 1;
+      return 0;
+    });
+
+    return [
+      ...rankedTop,
+      ...remainingCandidates.map(
+        (r) => _PlaceSuggestion(
+          description: r.description,
+          placeId: r.placeId,
+          distanceMeters: r.distanceMeters,
+        ),
+      ),
+    ];
+  }
+
+  void _selectOrigin(String place, {String? placeId}) async {
     _originDebounce?.cancel();
     _originSessionToken = null;
     setState(() {
@@ -748,7 +883,10 @@ class _HomeScreenState extends State<HomeScreen> {
       _originSuggestions = [];
       _originFocus.unfocus();
     });
-    final coords = await _getLatLngFromAddress(place);
+    final coords = (placeId != null && placeId.isNotEmpty)
+        ? (await _getLatLngFromPlaceId(placeId) ??
+              await _getLatLngFromAddress(place))
+        : await _getLatLngFromAddress(place);
     if (coords != null && mounted) {
       setState(() {
         _originLatLng = coords;
@@ -938,12 +1076,20 @@ class _HomeScreenState extends State<HomeScreen> {
     return points;
   }
 
-  void _selectDestination(String place, {LatLng? coords}) async {
+  void _selectDestination(
+    String place, {
+    LatLng? coords,
+    String? placeId,
+  }) async {
     _destinationDebounce?.cancel();
     _destinationSessionToken = null;
+    LatLng? resolvedCoords = coords;
+    if (resolvedCoords == null && placeId != null && placeId.isNotEmpty) {
+      resolvedCoords = await _getLatLngFromPlaceId(placeId);
+    }
     setState(() {
       _destinationController.text = place;
-      _destinationLatLng = coords;
+      _destinationLatLng = resolvedCoords;
       _isSearchingDestination = false;
       _destinationSuggestions = [];
       _destinationFocus.unfocus();
@@ -3136,10 +3282,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                       size: 20,
                                     ),
                                     title: Text(
-                                      suggestion,
+                                      suggestion.description,
                                       style: const TextStyle(fontSize: 13),
                                     ),
-                                    onTap: () => _selectOrigin(suggestion),
+                                    onTap: () => _selectOrigin(
+                                      suggestion.description,
+                                      placeId: suggestion.placeId,
+                                    ),
                                   );
                                 },
                               ),
@@ -3258,10 +3407,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                       size: 20,
                                     ),
                                     title: Text(
-                                      suggestion,
+                                      suggestion.description,
                                       style: const TextStyle(fontSize: 13),
                                     ),
-                                    onTap: () => _selectDestination(suggestion),
+                                    onTap: () => _selectDestination(
+                                      suggestion.description,
+                                      placeId: suggestion.placeId,
+                                    ),
                                   );
                                 },
                               ),
