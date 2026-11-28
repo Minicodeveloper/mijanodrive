@@ -234,6 +234,7 @@ class PricingSettings {
       minFareApplied: minFareApplied,
     );
   }
+
   double _round2(double value) => (value * 100).round() / 100;
 
   double _roundFare(double value) {
@@ -242,8 +243,6 @@ class PricingSettings {
     if (fractionalPart > 0.50) {
       return rounded2.ceilToDouble();
     }
-    return rounded2;
+    return rounded2.floorToDouble();
   }
 }
-
-

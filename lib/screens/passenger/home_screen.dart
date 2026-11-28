@@ -1183,7 +1183,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               const SizedBox(height: 5),
                               Text(
-                                'S/ ${activeQuote.total.toStringAsFixed(2)}',
+                                'S/ ${activeQuote.total.round()}',
                                 style: const TextStyle(
                                   fontSize: 28,
                                   fontWeight: FontWeight.bold,
@@ -2295,7 +2295,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'S/ ${_estimatedFare.toStringAsFixed(2)}',
+                                  'S/ ${_estimatedFare.round()}',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontWeight: FontWeight.bold,
@@ -2368,7 +2368,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ],
                                   ),
                                   Text(
-                                    'Tu oferta: S/ ${_estimatedFare.toStringAsFixed(2)}',
+                                    'Tu oferta: S/ ${_estimatedFare.round()}',
                                     style: const TextStyle(
                                       color: Color(0xFFF9D408),
                                       fontWeight: FontWeight.bold,

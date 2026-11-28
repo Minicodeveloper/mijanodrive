@@ -224,13 +224,9 @@ class _TariffsModuleState extends State<TariffsModule> {
 
   // --- FUNCIÓN ACTUALIZADA PARA MOSTRAR ENTEROS CON LA REGLA DE .51 ---
   String _soles(double value) {
-    double fractionalPart = value - value.floor();
-    int roundedValue;
-    if (fractionalPart > 0.50) {
-      roundedValue = value.ceil();
-    } else {
-      roundedValue = value.floor();
-    }
+    final clean = (value * 100).round() / 100;
+    final fractionalPart = ((clean - clean.floor()) * 100).round() / 100;
+    final int roundedValue = fractionalPart > 0.50 ? clean.ceil() : clean.floor();
     return 'S/ $roundedValue';
   }
 
